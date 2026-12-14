@@ -380,6 +380,7 @@ fd_config_to_json( fd_config_t const * config,
     jw_str  ( &w, "mode",                       f->layout.mode );
     jw_bool ( &w, "enable_block_production",    f->layout.enable_block_production );
     jw_bool ( &w, "enable_snapshot_production", f->layout.enable_snapshot_production );
+    jw_bool ( &w, "enable_failover",            f->layout.enable_failover );
     jw_ulong( &w, "sign_tile_count",            f->layout.sign_tile_count );
     jw_ulong( &w, "gossvf_tile_count",          f->layout.gossvf_tile_count );
     jw_ulong( &w, "resolv_tile_count",          f->layout.resolv_tile_count );
