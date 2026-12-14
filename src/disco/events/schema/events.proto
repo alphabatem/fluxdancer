@@ -11551,6 +11551,22 @@ message MetricsAccdb {
   MetricsAccdbDiskReadDurationNanos disk_read_duration_nanos = 51;
   // Duration of one write to the account database file by compaction and writeback
   MetricsAccdbDiskWriteDurationNanos disk_write_duration_nanos = 52;
+  // Rooted accounts in the location table; 0 unless index_cache_size_gib limits the in-memory index
+  uint64 location_used = 53;
+  // Slots in the location table; 0 unless index_cache_size_gib limits the in-memory index
+  uint64 location_capacity = 54;
+  // Account versions held by the in-memory index cache; 0 unless index_cache_size_gib limits it
+  uint64 index_cache_used = 55;
+  // Account versions the in-memory index cache can hold; 0 unless index_cache_size_gib limits it
+  uint64 index_cache_capacity = 56;
+  // Rooted accounts read from the location table into the in-memory index cache
+  uint64 index_cache_promoted = 57;
+  // Rooted accounts evicted from the in-memory index cache (they stay in the location table)
+  uint64 index_cache_evicted = 58;
+  // Account record headers read for a location table tag that matched another account
+  uint64 location_tag_miss = 59;
+  // Account records read ahead for a batch of in-memory index cache misses
+  uint64 location_readahead_issued = 60;
 }
 
 // Metrics of one replay tile instance, one row per sweep
