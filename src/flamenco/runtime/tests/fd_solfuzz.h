@@ -23,6 +23,8 @@
    lifetime.  Multiple solfuzz runner objects can share a workspace with
    each other (or any other allocations) just fine. */
 
+struct fd_txn_p;
+
 struct fd_solfuzz_runner {
   fd_wksp_t *     wksp;
   ulong           wksp_tag;
@@ -43,6 +45,8 @@ struct fd_solfuzz_runner {
 
   fd_runtime_stack_t * runtime_stack;
 
+  void (*block_phase)( struct fd_solfuzz_runner *, int );
+  int (*block_txn)( struct fd_solfuzz_runner *, struct fd_txn_p const *, ulong );
   int enable_vm_tracing;
 };
 
@@ -52,6 +56,7 @@ typedef struct fd_solfuzz_runner fd_solfuzz_runner_t;
    fd_solfuzz_runner_options_t object. */
 struct fd_solfuzz_runner_options {
   int enable_vm_tracing;
+  int single_txn_bank_test;
 };
 
 typedef struct fd_solfuzz_runner_options fd_solfuzz_runner_options_t;

@@ -1,8 +1,16 @@
 #include "fd_accdb_svm.h"
+#include "../diff_stream/fd_diff_capture.h"
 #include "fd_hashes.h"
 #include "fd_bank.h"
 #include "../capture/fd_capture_ctx.h"
 #include "../events/fd_event_runtime.h"
+
+static inline void
+commit_write( fd_bank_t * bank, fd_accdb_t * accdb, fd_acc_t * acc ) {
+  acc->commit = 1;
+  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_account( bank, acc->pubkey, acc, ULONG_MAX, 1 );
+  fd_accdb_unwrite_one( accdb, acc );
+}
 
 static void
 log_account_change( fd_bank_t const *  bank,
@@ -80,8 +88,7 @@ fd_accdb_svm_close_rw( fd_bank_t *             bank,
 
   log_account_change( bank, acc, capture_ctx );
   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) && !update->skip_event_diff ) ) fd_event_runtime_block_account( bank, acc->pubkey, update->owner_before, acc->owner, update->lamports_before, acc->lamports, update->data_len_before, acc->data_len, acc->executable );
-  acc->commit = 1;
-  fd_accdb_unwrite_one( accdb, acc );
+  commit_write( bank, accdb, acc );
 }
 
 void
@@ -106,8 +113,7 @@ fd_accdb_svm_credit( fd_bank_t *         bank,
     if( FD_UNLIKELY( is_vote_reward ) ) fd_event_runtime_reward_emit( bank, FD_EVENT_RUNTIME_REWARD_KIND_VOTE, acc.pubkey, acc.owner, lamports_pre, acc.lamports, 0UL, 0UL, 0UL );
     else                                fd_event_runtime_block_account( bank, acc.pubkey, acc.owner, acc.owner, lamports_pre, acc.lamports, acc.data_len, acc.data_len, acc.executable );
   }
-  acc.commit = 1;
-  fd_accdb_unwrite_one( accdb, &acc );
+  commit_write( bank, accdb, &acc );
 }
 
 void
@@ -142,8 +148,7 @@ fd_accdb_svm_write( fd_bank_t *         bank,
                                      acc.owner,       acc.lamports,       acc.executable,       acc.data,       acc.data_len,
                          bank, capture_ctx );
   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) && !skip_event_diff ) ) fd_event_runtime_block_account( bank, acc.pubkey, owner_pre, acc.owner, lamports_pre, acc.lamports, data_len_pre, acc.data_len, acc.executable );
-  acc.commit = 1;
-  fd_accdb_unwrite_one( accdb, &acc );
+  commit_write( bank, accdb, &acc );
 }
 
 ulong
@@ -170,7 +175,6 @@ fd_accdb_svm_remove( fd_bank_t *         bank,
   fd_lthash_value_t post[1];
   fd_hashes_update_simple( post, hash, pubkey->uc, acc.owner, acc.lamports, acc.executable, acc.data, acc.data_len, bank, capture_ctx );
   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_block_account( bank, acc.pubkey, acc.owner, acc.owner, burned, 0UL, acc.data_len, 0UL, 0 );
-  acc.commit = 1;
-  fd_accdb_unwrite_one( accdb, &acc );
+  commit_write( bank, accdb, &acc );
   return burned;
 }

@@ -90,15 +90,17 @@ fd_solfuzz_runner_new( fd_wksp_t *                         wksp,
                                           + 4 more VM trace buffers of 128MiB */
   ulong const bank_max = 2UL;
 
-  ulong const max_accounts         = 1024UL;
+  int   const single_txn           = options && options->single_txn_bank_test;
+  ulong const max_accounts         = single_txn ? 4096UL : 1024UL;
   ulong const max_live_slots       = txn_max;
   ulong const writes_per_slot      = 1024UL;
   ulong const partition_cnt        = 8192UL;
   ulong const partition_sz         = (1UL<<30UL);
-  ulong const cache_footprint      = (16UL<<30UL);
-  ulong const cache_min_reserved   = fd_accdb_cache_min_reserved( 1 );
+  ulong const index_cache_max      = single_txn ? 1024UL : 0UL;
+  ulong const cache_footprint      = (single_txn ? 4UL : 16UL)<<30;
+  ulong const cache_min_reserved   = fd_accdb_cache_min_reserved( !single_txn );
 
-  ulong accdb_shmem_sz = fd_accdb_shmem_footprint( max_accounts, 0UL, max_live_slots,
+  ulong accdb_shmem_sz = fd_accdb_shmem_footprint( max_accounts, index_cache_max, max_live_slots,
                                                    writes_per_slot, partition_cnt,
                                                    cache_footprint, cache_min_reserved, 1UL, 0UL );
   ulong accdb_join_sz  = fd_accdb_footprint( max_live_slots, 0 );
@@ -131,7 +133,7 @@ fd_solfuzz_runner_new( fd_wksp_t *                         wksp,
   runner->stake_delegations_fd = stake_delegations_fd;
 
   fd_accdb_shmem_t * shmem = fd_accdb_shmem_join(
-      fd_accdb_shmem_new( accdb_shmem, max_accounts, 0UL, max_live_slots,
+      fd_accdb_shmem_new( accdb_shmem, max_accounts, index_cache_max, max_live_slots,
                           writes_per_slot, partition_cnt,
                           partition_sz, cache_footprint, cache_min_reserved, 1, 42UL, 1UL, 0UL ) );
   if( FD_UNLIKELY( !shmem ) ) goto bail1;
