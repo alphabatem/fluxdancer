@@ -492,7 +492,7 @@ vote_account_store( fd_bank_t *                       bank,
   fd_hashes_capture_account( acc->pubkey, acc->owner, acc->lamports, acc->executable, acc->data, acc->data_len, bank, capture_ctx );
 
   acc->commit = 1;
-  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_account( bank, acc->pubkey, acc, ULONG_MAX, 1 );
+  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_account( bank, accdb, acc->pubkey, acc, ULONG_MAX, 1 );
   fd_accdb_unwrite_one( accdb, acc );
 }
 

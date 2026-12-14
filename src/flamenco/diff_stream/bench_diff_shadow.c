@@ -14,7 +14,7 @@ writes( uchar id, ulong n ) {
   for( ulong i=0; i<n && fd_diff_capture; i++ ) {
     a.prior_data = data[i&1]; a.data = data[(i+1)&1];
     a.data[0] = (uchar)(a.prior_data[0]+1);
-    fd_diff_capture_account( &bank, key, &a, id ? i : ULONG_MAX, !id );
+    fd_diff_capture_account( &bank, NULL, key, &a, id ? i : ULONG_MAX, !id );
   }
 }
 

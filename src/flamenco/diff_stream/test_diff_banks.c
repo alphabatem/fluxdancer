@@ -183,6 +183,11 @@ dispatch( fd_solfuzz_runner_t * runner, fd_txn_p_t const * tx, ulong index ) {
 static void
 block_phase( fd_solfuzz_runner_t * runner, int entering ) {
   bank = runner->bank;
+  if( entering ) {
+    /* Fixture accounts seed the parent. Execute writes on its child, as replay does. */
+    bank->parent_accdb_fork_id = bank->accdb_fork_id;
+    bank->accdb_fork_id = fd_accdb_attach_child( runner->accdb, bank->parent_accdb_fork_id );
+  }
   stats.bank_seq = bank->bank_seq;
   fd_diff_capture = observer;
   if( shadow && observer==shadow )
@@ -228,7 +233,7 @@ run_bank( fd_solfuzz_runner_t * runner, char const * path ) {
   FD_TEST( fd_pb_decode( &fd_exec_test_block_fixture_desc, &fixture, buf, (ulong)sz, runner->spad ) );
 #endif
   FD_TEST( fixture.has_input && fixture.input.has_bank && fixture.has_output && !fixture.output.has_error );
-  struct fd_diff_capture cap = { NULL, &stats.sequence, base, receive, runs, 128 };
+  struct fd_diff_capture cap = { NULL, &stats.sequence, base, receive, runs, 128, NULL };
   long off_ns = 0;
   for( int mode=0; mode<3+!!shadow; mode++ ) {
     stats = (struct bank_stats){ .slot=fixture.input.bank.slot };
@@ -238,6 +243,7 @@ run_bank( fd_solfuzz_runner_t * runner, char const * path ) {
     fd_spad_push( runner->spad );
     void * output = NULL;
     fd_solfuzz_pb_execute_wrapper( runner, &fixture.input, &output, fd_solfuzz_pb_block_run );
+    fd_accdb_purge( runner->accdb, bank->parent_accdb_fork_id );
     fd_exec_test_block_effects_t const * actual = output;
     FD_TEST( actual && !actual->has_error && actual->slot_capitalization==fixture.output.slot_capitalization );
     FD_TEST( !memcmp( actual->bank_hash, fixture.output.bank_hash, 32 ) );

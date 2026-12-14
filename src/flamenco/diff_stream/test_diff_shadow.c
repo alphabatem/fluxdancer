@@ -1,49 +1,112 @@
 #include "fd_diff_shadow.h"
+#include "../runtime/fd_hashes.h"
+#include "../runtime/tests/fd_svm_mini.h"
+#include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static fd_bank_t bank;
-static void (*emit)( void *, struct fd_diff_write const * );
-static enum fd_diff_kind expected_kind;
-static ulong expected_base;
+static fd_accdb_t * db;
+static uchar const key[32] = { 0xBB };
+static char const * journal;
+static int fd, intra;
+static ulong capacity;
 
+static ulong
+read_word( ulong off ) {
+  ulong v;
+  FD_TEST( pread( fd, &v, sizeof(v), (off_t)off )==sizeof(v) );
+  return v;
+}
+
+/* Verify the exact bytes a reader sees against an independently selected base. */
 static void
-check( void * ctx, struct fd_diff_write const * w ) {
-  FD_TEST( w->kind==expected_kind && w->base_version==expected_base );
-  emit( ctx, w );
+write_key( ulong lane, int before, int after, enum fd_diff_kind kind ) {
+  ulong head = read_word( 256UL+32UL*lane );
+  fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
+  a.lamports = after>=0;
+  a.data_len = a.lamports ? 256UL : 0UL;
+  if( a.lamports ) { memset( a.data, 0, a.data_len ); a.data[0] = (uchar)after; }
+  a.commit = 1;
+  fd_diff_capture_account( &bank, db, key, &a, 0UL, 0 );
+  fd_accdb_unwrite_one( db, &a );
+  uchar record[512];
+  ulong end = read_word( 256UL+32UL*lane ), sz=end-head;
+  FD_TEST( sz<=sizeof(record) && sz>=120UL );
+  FD_TEST( pread( fd, record, sz, (off_t)(4096UL+lane*capacity+head) )==(long)sz );
+  uint len = FD_LOAD( uint, record );
+  FD_TEST( record[4]==kind && FD_LOAD( ulong, record+24 )==bank.bank_seq && len<=sz );
+  if( kind==FD_DIFF_FULL || kind==FD_DIFF_DELETE ) {
+    FD_TEST( !FD_LOAD( ulong, record+32 ) );
+    if( kind==FD_DIFF_FULL ) FD_TEST( len==376 && record[120]==(uchar)after );
+    return;
+  }
+  uchar image[256] = { (uchar)before }, owner[32] = {0};
+  fd_lthash_value_t hash;
+  fd_hashes_account_lthash_simple( key, owner, 1UL, 0, image, sizeof(image), &hash );
+  FD_TEST( FD_LOAD( ulong, record+32 )==FD_DIFF_PREIMAGE_BASE && len>=152 );
+  FD_TEST( !memcmp( record+120, hash.bytes, 32 ) );
+  if( kind==FD_DIFF_META ) { FD_TEST( len==152 && before==after ); return; }
+  fd_diff_t diff;
+  fd_diff_batch_t batch;
+  fd_diff_update_t run;
+  ulong image_sz=sizeof(image);
+  FD_TEST( !fd_diff_decode( record+152, len-152UL, &diff, &batch, 1, &run, 1 ) );
+  FD_TEST( !fd_diff_apply( &batch, image, &image_sz, sizeof(image) ) );
+  FD_TEST( image_sz==256 && image[0]==(uchar)after );
+  fd_hashes_account_lthash_simple( key, owner, 1UL, 0, image, sizeof(image), &hash );
+  FD_TEST( memcmp( record+120, hash.bytes, 32 ) );
+}
+
+static void *
+other_lane( void * unused FD_PARAM_UNUSED ) {
+  FD_TEST( !fd_diff_shadow_join( journal, 1UL, 2UL ) );
+  write_key( 1UL, 30, 40, FD_DIFF_PATCH );
+  return NULL;
 }
 
 static void
-write_key( uchar before, uchar after, enum fd_diff_kind kind, ulong base ) {
-  uchar key[32] = {1}, prior[256] = {before}, post[256] = {after};
-  fd_acc_t a = { .lamports=1, .prior_lamports=1, .data_len=256, .prior_data_len=256,
-                 .data=post, .prior_data=prior };
-  expected_kind=kind; expected_base=base;
-  fd_diff_capture_account( &bank, key, &a, 0UL, 0 );
+branch( fd_accdb_fork_id_t parent, ulong slot, ulong parent_seq ) {
+  bank.parent_accdb_fork_id = parent;
+  bank.accdb_fork_id = fd_accdb_attach_child( db, parent );
+  bank.bank_seq++;
+  bank.f.slot = slot;
+  fd_diff_shadow_bank( FD_SHADOW_BEGIN, &bank, parent_seq, NULL );
 }
 
 int
 main( int argc, char ** argv ) {
-  fd_boot( &argc, &argv );
-  FD_TEST( argc==3 && !fd_diff_shadow_join( argv[1], 0UL, 2UL ) );
-  int intra=atoi(argv[2]);
-  bank.f.slot=20; bank.bank_seq=1;
-  fd_diff_shadow_bank( FD_SHADOW_BEGIN, &bank, 0, NULL );
-  emit=fd_diff_capture->emit; fd_diff_capture->emit=check;
-  write_key( 0, 1, FD_DIFF_FULL, 0 );
-  fd_diff_shadow_bank( FD_SHADOW_COMPLETE, &bank, 0, NULL );
-  bank.f.slot=21; bank.bank_seq=2;
-  fd_diff_shadow_bank( FD_SHADOW_BEGIN, &bank, 1, NULL );
-  write_key( 1, 2, FD_DIFF_PATCH, 2 );
-  write_key( 2, 3, intra ? FD_DIFF_PATCH : FD_DIFF_FULL, intra ? 5UL : 0UL );
-  bank.bank_seq=3;
-  fd_diff_shadow_bank( FD_SHADOW_BEGIN, &bank, 1, NULL );
-  write_key( 1, 4, FD_DIFF_FULL, 0 );
-  fd_diff_shadow_bank( FD_SHADOW_DEAD, &bank, 0, NULL );
-  bank.bank_seq=2;
-  write_key( 3, 5, FD_DIFF_FULL, 0 );
-  write_key( 8, 9, FD_DIFF_FULL, 0 ); /* Unknown preimage on the winning bank. */
-  fd_diff_shadow_bank( FD_SHADOW_COMPLETE, &bank, 0, NULL );
-  fd_diff_shadow_bank( FD_SHADOW_ROOT, &bank, 0, NULL );
-  fd_halt();
+  fd_svm_mini_limits_t limits[1];
+  fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, fd_svm_mini_limits_default( limits ) );
+  FD_TEST( argc==3 );
+  journal=argv[1]; intra=atoi(argv[2]);
+  fd=open( journal, O_RDONLY );
+  FD_TEST( fd>=0 && !fd_diff_shadow_join( journal, 0UL, 2UL ) );
+  capacity=read_word( 16UL );
+  fd_svm_mini_params_t params[1];
+  ulong root_idx=fd_svm_mini_reset( mini, fd_svm_mini_params_default( params ) );
+  db=mini->runtime->accdb;
+  fd_accdb_fork_id_t root=fd_svm_mini_bank( mini, root_idx )->accdb_fork_id;
+  branch( root, 1, 0 );
+  write_key( 0, -1, 10, FD_DIFF_FULL );
+  fd_accdb_fork_id_t common=bank.accdb_fork_id;
+  branch( common, 2, 1 );
+  write_key( 0, 10, 20, FD_DIFF_PATCH );
+  write_key( 0, intra ? 20 : 10, 30, FD_DIFF_PATCH );
+  write_key( 0, intra ? 30 : 10, 30, intra ? FD_DIFF_META : FD_DIFF_PATCH );
+  branch( bank.accdb_fork_id, 3, 2 );
+  branch( bank.accdb_fork_id, 4, 3 );
+  branch( bank.accdb_fork_id, 100004, 4 );
+  pthread_t thread;
+  FD_TEST( !pthread_create( &thread, NULL, other_lane, NULL ) && !pthread_join( thread, NULL ) );
+  branch( common, 100004, 1 );
+  write_key( 0, 10, 50, FD_DIFF_PATCH );
+  write_key( 0, 50, -1, FD_DIFF_DELETE );
+  write_key( 0, intra ? -1 : 10, 60, intra ? FD_DIFF_FULL : FD_DIFF_PATCH );
+  FD_TEST( !read_word( 40UL ) );
+  close( fd );
+  fd_diff_capture=NULL;
+  fd_svm_test_halt( mini );
   return 0;
 }

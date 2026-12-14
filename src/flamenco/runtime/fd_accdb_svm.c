@@ -8,7 +8,7 @@
 static inline void
 commit_write( fd_bank_t * bank, fd_accdb_t * accdb, fd_acc_t * acc ) {
   acc->commit = 1;
-  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_account( bank, acc->pubkey, acc, ULONG_MAX, 1 );
+  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_account( bank, accdb, acc->pubkey, acc, ULONG_MAX, 1 );
   fd_accdb_unwrite_one( accdb, acc );
 }
 

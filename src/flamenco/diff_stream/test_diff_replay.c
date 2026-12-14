@@ -184,7 +184,7 @@ replay( fd_svm_mini_t * mini, int enabled, int verify, long * cpu_ns ) {
   p.accounts[0].key = payer;
   p.accounts[1].key = buffer;
   fd_diff_update_t runs[32];
-  struct fd_diff_capture cap = { &p, &p.sequence, base, receive, runs, 32 };
+  struct fd_diff_capture cap = { &p, &p.sequence, base, receive, runs, 32, NULL };
   fd_diff_capture = enabled ? &cap : NULL;
   if( enabled==2 ) {
     FD_TEST( !fd_diff_shadow_join( getenv( "FD_DIFF_SHADOW_JOURNAL" ), 1UL, 2UL ) );
