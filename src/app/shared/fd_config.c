@@ -513,6 +513,9 @@ fd_config_validatef( fd_configf_t const * config ) {
     FD_LOG_ERR(( "[snapshots.server].enabled=true requires [layout].enable_snapshot_production=true" ));
   }
 
+  if( FD_UNLIKELY( config->failover.boot_to_standby && !config->layout.enable_failover ) )
+    FD_LOG_ERR(( "[failover].boot_to_standby requires [layout].enable_failover=true" ));
+
   CFG_HAS_NON_ZERO( snapshots.wait_for_peers_timeout_seconds );
   if( FD_UNLIKELY( config->snapshots.server.idle_timeout_millis<100UL ||
                    config->snapshots.server.idle_timeout_millis>=60000UL ) ) {
