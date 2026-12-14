@@ -25,6 +25,7 @@ struct fd_configf {
 
     int  enable_block_production;
     int  enable_snapshot_production;
+    int  enable_failover;
     uint sign_tile_count;
     uint gossvf_tile_count;
     uint resolv_tile_count;
