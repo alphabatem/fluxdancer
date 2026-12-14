@@ -539,6 +539,7 @@ struct fd_topo_tile {
 
       ulong capture_start_slot;
       char  solcap_capture[ PATH_MAX ];
+      char  diff_shadow_path[ PATH_MAX ];
       char  dump_proto_dir[ PATH_MAX ];
       int   dump_block_to_pb;
       int   report_runtime_diffs;
@@ -563,6 +564,7 @@ struct fd_topo_tile {
 
       ulong capture_start_slot;
       char  solcap_capture[ PATH_MAX ];
+      char  diff_shadow_path[ PATH_MAX ];
       char  dump_proto_dir[ PATH_MAX ];
       char  dump_syscall_name_filter[ PATH_MAX ];
       char  dump_instr_program_id_filter[ FD_BASE58_ENCODED_32_SZ ];

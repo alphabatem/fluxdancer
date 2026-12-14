@@ -1,4 +1,5 @@
 #include "fd_runtime.h"
+#include "../diff_stream/fd_diff_capture.h"
 #include "fd_bank.h"
 #include "../events/fd_event_runtime.h"
 
@@ -1293,6 +1294,7 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
 
   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_txn_emit( txn_in, txn_out, bank );
 
+  if( FD_UNLIKELY( fd_diff_capture ) ) fd_diff_capture_txn( bank, runtime->accdb, txn_out, txn_in ? txn_in->index_in_slot : ULONG_MAX );
   if( FD_LIKELY( !txn_out->accounts.is_bundle ) ) {
     fd_accdb_release_ab( runtime->accdb,
                          runtime->accounts.account_cnt, runtime->accounts.account,

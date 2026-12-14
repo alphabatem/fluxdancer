@@ -1,4 +1,5 @@
 #include "../execle/fd_execle_err.h"
+#include "../../flamenco/diff_stream/fd_diff_shadow.h"
 #include "../../util/pod/fd_pod_format.h"
 #include "../../disco/metrics/fd_metrics.h"
 
@@ -441,6 +442,8 @@ extern FD_TL int fd_wksp_oom_silent;
 static void
 privileged_init( fd_topo_t const *      topo,
                  fd_topo_tile_t const * tile ) {
+  if( tile->execrp.diff_shadow_path[0] )
+    FD_TEST( !fd_diff_shadow_join( tile->execrp.diff_shadow_path, 1UL+tile->kind_id, 1UL+fd_topo_tile_name_cnt( topo, "execrp" ) ) );
   void * scratch = fd_topo_obj_laddr( topo, tile->tile_obj_id );
   FD_SCRATCH_ALLOC_INIT( l, scratch );
   fd_execrp_tile_t * ctx = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_execrp_tile_t), sizeof(fd_execrp_tile_t) );

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <linux/futex.h> /* FUTEX_WAKE */
+#include "../../flamenco/diff_stream/fd_diff_shadow.h"
 #include <sys/syscall.h> /* SYS_futex */
 #include <unistd.h> /* syscall(2) */
 
@@ -811,6 +812,7 @@ replay_block_start( fd_replay_tile_t * ctx,
   fd_pubkey_t const * leader = fd_multi_epoch_leaders_get_leader_for_slot( ctx->mleaders, slot );
   FD_TEST( leader );
   bank->f.slot               = slot;
+  fd_diff_shadow_bank( FD_SHADOW_BEGIN, bank, parent_bank->bank_seq, NULL );
   bank->leader               = *leader;
   bank->txncache_fork_id     = fd_txncache_attach_child ( ctx->txncache,  parent_bank->txncache_fork_id  );
   bank->progcache_fork_id    = fd_progcache_attach_child( ctx->progcache, parent_bank->progcache_fork_id );
@@ -1320,6 +1322,7 @@ publish_slot_completed( fd_replay_tile_t *        ctx,
   }
 
   fd_hash_t const * bank_hash  = &bank->f.bank_hash;
+  fd_diff_shadow_bank( is_initial ? FD_SHADOW_BASELINE : FD_SHADOW_COMPLETE, bank, 0UL, bank_hash->uc );
   fd_hash_t const * block_hash = fd_blockhash_queues_peek_last_hash( fd_bank_blockhash_queues( bank ), bank->blockhash_queues_fork_id );
   FD_TEST( block_hash );
 
@@ -1471,6 +1474,7 @@ report_block_incomplete( fd_replay_tile_t * ctx,
                          fd_bank_t *        bank,
                          int                dead_reason,
                          int                abandoned_reason ) {
+  if( FD_UNLIKELY( fd_diff_capture && bank ) ) fd_diff_shadow_bank( FD_SHADOW_DEAD, bank, 0UL, block_id->uc );
   if( FD_LIKELY( !fd_event_tl ) ) return;
 
   fd_event_block_completed_t * ev = ctx->block_completed_event;
@@ -1644,6 +1648,7 @@ prepare_leader_bank( fd_replay_tile_t *        ctx,
   ctx->leader_bank->preparation_begin_nanos = now;
 
   ctx->leader_bank->f.slot = slot;
+  fd_diff_shadow_bank( FD_SHADOW_BEGIN, ctx->leader_bank, parent_bank->bank_seq, NULL );
   ctx->leader_bank->leader = ctx->identity_pubkey[ 0 ];
 
   /* Clear the previous occupant of this reused bank idx from whichever
@@ -2368,6 +2373,7 @@ static void
 publish_root_advanced( fd_replay_tile_t *  ctx,
                        fd_stem_context_t * stem,
                        fd_bank_t *         bank ) {
+  fd_diff_shadow_bank( FD_SHADOW_ROOT, bank, 0UL, bank->f.bank_hash.uc );
 
   /* If the new consensus root is in the next epoch from the one the
      replay tile currently holds, send the next epoch's leader schedule.
@@ -3649,7 +3655,7 @@ try_advance_published_root( fd_replay_tile_t *  ctx,
      invalid, it lost the fork race.  Every live bank is linked in the
      bank tree under the current root, so one preorder pass that skips
      the new root's subtree visits exactly the banks about to go. */
-  if( FD_UNLIKELY( fd_event_tl ) ) {
+  if( FD_UNLIKELY( fd_event_tl || fd_diff_capture ) ) {
     ulong       root_idx = fd_banks_root( ctx->banks )->idx;
     ulong       s        = root_idx;
     fd_bank_t * b        = fd_banks_root( ctx->banks );
@@ -4807,6 +4813,8 @@ out1( fd_topo_t const *      topo,
 static void
 privileged_init( fd_topo_t const *      topo,
                  fd_topo_tile_t const * tile ) {
+  if( tile->replay.diff_shadow_path[0] )
+    FD_TEST( !fd_diff_shadow_join( tile->replay.diff_shadow_path, 0UL, 1UL+fd_topo_tile_name_cnt( topo, "execrp" ) ) );
   void * scratch = fd_topo_obj_laddr( topo, tile->tile_obj_id );
 
   FD_SCRATCH_ALLOC_INIT( l, scratch );

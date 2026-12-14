@@ -2,6 +2,8 @@
 
 Firedancer is a new validator client for Solana.
 
+This fork, Fluxdancer, captures full account images and versioned diffs during native replay. The [C producer and tests](src/flamenco/diff_stream) run in the replay and executor tiles. Set `capture.diff_shadow_path` to a journal initialized by a compatible local reader before startup. The fork defaults to replay-only operation. Journal v2 identifies patch and metadata bases by a 32-byte BLAKE3 digest of the prior account. Per-write mode uses the immediately preceding state on the same fork. Slot-end mode uses the parent bank state. An empty path disables capture. Standalone observers can set `layout.enable_failover = false` to omit the identity handoff service and its queues.
+
 * **Fast** Designed from the ground up to be *fast*. The concurrency
 model draws from experience in the low latency trading space, and the code
 contains many novel high-performance reimplementations of core Solana

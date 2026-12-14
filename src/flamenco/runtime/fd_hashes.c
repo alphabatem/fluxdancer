@@ -23,6 +23,13 @@ account_lthash_init( fd_blake3_t * b3,
 }
 
 void
+fd_hashes_account_digest( uchar const pubkey[32], uchar const owner[32], ulong lamports, int executable,
+                          uchar const * data, ulong data_len, uchar digest[32] ) {
+  fd_blake3_t b3[1];
+  fd_blake3_fini( account_lthash_init( b3, pubkey, owner, lamports, executable, data, data_len ), digest );
+}
+
+void
 fd_hashes_account_lthash_simple( uchar const         pubkey[ static FD_HASH_FOOTPRINT ],
                                  uchar const         owner[ static FD_HASH_FOOTPRINT ],
                                  ulong               lamports,

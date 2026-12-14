@@ -420,6 +420,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
       fd_solcap_writer_init( capture_ctx->capture, solcap_fd );
     }
 
+    if( runner->block_phase ) runner->block_phase( runner, 1 );
     fd_rewards_recalculate_partitioned_rewards( runner->bank, runner->accdb, runner->runtime_stack, capture_ctx );
 
     /* Process new epoch may push a new spad frame onto the runtime spad. We should make sure this frame gets
@@ -438,6 +439,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
     fd_txn_out_t * txn_out = fd_spad_alloc( runner->spad, alignof(fd_txn_out_t), sizeof(fd_txn_out_t) );
     for( ulong i=0UL; i<txn_cnt; i++ ) {
       fd_txn_p_t * txn = &txn_ptrs[i];
+      if( runner->block_txn ) { has_err |= !runner->block_txn( runner, txn, i ); continue; }
 
       /* Execute the transaction against the runtime */
       res = FD_RUNTIME_EXECUTE_SUCCESS;
@@ -469,6 +471,7 @@ fd_solfuzz_block_ctx_exec( fd_solfuzz_runner_t * runner,
     /* Finalize the block */
     fd_runtime_block_execute_finalize( runner->bank, runner->accdb, capture_ctx, NULL, (ushort)0, NULL );
 
+    if( runner->block_phase ) runner->block_phase( runner, 0 );
     return !has_err;
   } FD_SPAD_FRAME_END;
 }

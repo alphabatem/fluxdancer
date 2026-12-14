@@ -1818,6 +1818,7 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
 
     tile->replay.capture_start_slot = config->capture.capture_start_slot;
     fd_cstr_ncpy( tile->replay.solcap_capture, config->capture.solcap_capture, sizeof(tile->replay.solcap_capture) );
+    fd_cstr_ncpy( tile->replay.diff_shadow_path, config->capture.diff_shadow_path, sizeof(tile->replay.diff_shadow_path) );
     fd_cstr_ncpy( tile->replay.dump_proto_dir, config->capture.dump_proto_dir, sizeof(tile->replay.dump_proto_dir) );
     tile->replay.dump_block_to_pb = config->capture.dump_block_to_pb;
     tile->replay.report_runtime_diffs = config->development.event.report_runtime_diffs;
@@ -1846,6 +1847,7 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
 
     tile->execrp.capture_start_slot = config->capture.capture_start_slot;
     fd_cstr_ncpy( tile->execrp.solcap_capture, config->capture.solcap_capture, sizeof(tile->execrp.solcap_capture) );
+    fd_cstr_ncpy( tile->execrp.diff_shadow_path, config->capture.diff_shadow_path, sizeof(tile->execrp.diff_shadow_path) );
     fd_cstr_ncpy( tile->execrp.dump_proto_dir, config->capture.dump_proto_dir, sizeof(tile->execrp.dump_proto_dir) );
     fd_cstr_ncpy( tile->execrp.dump_syscall_name_filter, config->capture.dump_syscall_name_filter, sizeof(tile->execrp.dump_syscall_name_filter) );
     fd_cstr_ncpy( tile->execrp.dump_instr_program_id_filter, config->capture.dump_instr_program_id_filter, sizeof(tile->execrp.dump_instr_program_id_filter) );

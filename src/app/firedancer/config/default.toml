@@ -1027,7 +1027,7 @@ telemetry = true
     # If block production is disabled, any layout options below
     # controlling those tiles are ignored, and all tile-relevant options
     # are ignored as the tiles are not booted to begin with.
-    enable_block_production = true
+    enable_block_production = false
 
     # Whether to run tiles involved in snapshot production.
     #
