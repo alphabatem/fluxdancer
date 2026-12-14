@@ -173,6 +173,37 @@ test_v5_in_place( fd_svm_mini_t * mini,
 
 #define SLICE_TEST_VAL_CNT (9UL)
 
+struct captured_votes {
+  uchar data[ SLICE_TEST_VAL_CNT ][ FD_VOTE_STATE_V4_SZ ];
+  ulong sz[ SLICE_TEST_VAL_CNT ];
+  ulong seen;
+};
+
+static ulong
+vote_base( void * ctx, ulong bank FD_PARAM_UNUSED, uchar const key[32], fd_acc_t const * acc ) {
+  struct captured_votes * votes = ctx;
+  ulong i = key[0];
+  FD_TEST( i<SLICE_TEST_VAL_CNT && acc->prior_data_len==votes->sz[i] );
+  FD_TEST( fd_memeq( acc->prior_data, votes->data[i], votes->sz[i] ) );
+  return 1UL;
+}
+
+static void
+capture_vote( void * ctx, struct fd_diff_write const * w ) {
+  struct captured_votes * votes = ctx;
+  ulong i = w->batch.account[0];
+  FD_TEST( w->is_block_write && w->txn_index==ULONG_MAX && i<SLICE_TEST_VAL_CNT );
+  votes->seen |= 1UL<<i;
+  if( w->kind==FD_DIFF_FULL ) {
+    FD_TEST( w->full_sz<=sizeof(votes->data[i]) );
+    fd_memcpy( votes->data[i], w->full, w->full_sz );
+    votes->sz[i] = w->full_sz;
+  } else {
+    FD_TEST( w->kind==FD_DIFF_PATCH );
+    FD_TEST( !fd_diff_apply( &w->batch, votes->data[i], votes->sz+i, sizeof(votes->data[i]) ) );
+  }
+}
+
 static void
 test_rewards_slices( fd_svm_mini_t * mini,
                      fd_rng_t *      rng ) {
@@ -241,6 +272,15 @@ test_rewards_slices( fd_svm_mini_t * mini,
   plan->leader_vote_pubkey = vote[ 3 ];
   plan->slice_seed         = fd_rng_ulong( rng );
 
+  static struct captured_votes captured;
+  fd_memcpy( captured.data, data, sizeof(data) );
+  fd_memcpy( captured.sz, data_sz, sizeof(data_sz) );
+  captured.seen = 0UL;
+  ulong seq = 0UL;
+  fd_diff_update_t runs[128];
+  struct fd_diff_capture cap = { .ctx=&captured, .sequence=&seq, .base=vote_base, .emit=capture_vote, .runs=runs, .run_cap=128 };
+  fd_diff_capture = &cap;
+
   /* one slice on the first fork */
   fd_lthash_value_t delta_a[1];
   fd_lthash_zero( delta_a );
@@ -248,9 +288,12 @@ test_rewards_slices( fd_svm_mini_t * mini,
   FD_TEST( !fd_alpenglow_rewards_apply_slice( bank_a, accdb, NULL, NULL, plan, 0UL, 1UL, delta_a, &credits_a ) );
   FD_TEST( credits_a );
   fd_alpenglow_rewards_apply_leader( bank_a, accdb, NULL, NULL, plan, credits_a, delta_a );
+  fd_diff_capture = NULL;
+  FD_TEST( captured.seen==(((1UL<<SLICE_TEST_VAL_CNT)-1UL) ^ (1UL<<7)) );
   for( ulong i=0UL; i<SLICE_TEST_VAL_CNT; i++ ) {
     fd_acc_t acc = fd_accdb_read_one( accdb, bank_a->accdb_fork_id, vote[ i ].uc );
     FD_TEST( acc.data_len==data_sz[ i ] && fd_memeq( acc.data, data[ i ], data_sz[ i ] )==( i==7UL ) );
+    FD_TEST( acc.data_len==captured.sz[i] && fd_memeq( acc.data, captured.data[i], acc.data_len ) );
     fd_accdb_unread_one( accdb, &acc );
   }
 

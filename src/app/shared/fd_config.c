@@ -576,6 +576,8 @@ void
 fd_config_validate( fd_config_t const * config ) {
   fd_config_validatef( &config->firedancer );
   fd_config_validate_failover( config );
+  if( FD_UNLIKELY( config->capture.diff_shadow_path[0] && config->firedancer.layout.enable_block_production ) )
+    FD_LOG_ERR(( "capture.diff_shadow_path requires layout.enable_block_production=false" ));
 
   CFG_HAS_NON_ZERO( development.accdb.partition_size_gib );
   if( FD_UNLIKELY( config->development.accdb.partition_size_gib>(FD_ACCDB_FILE_SZ_MAX>>30) ) ) {
