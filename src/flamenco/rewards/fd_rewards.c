@@ -1,4 +1,5 @@
 #include "fd_rewards.h"
+#include "../diff_stream/fd_diff_shadow.h"
 #include "fd_stake_rewards.h"
 #include "fd_reward_epoch_delegated_stakes.h"
 #include "fd_epoch_inflation_account.h"
@@ -1374,6 +1375,10 @@ distribute_epoch_rewards_in_partition( fd_stake_rewards_t *      stake_rewards,
                                                             lthash_mode,
                                                             adder_pre, sum_pre,
                                                             adder_post, sum_post ) ) ) {
+        if( FD_UNLIKELY( fd_diff_capture ) ) {
+          fd_diff_capture_account( bank, accdb, accs[i].pubkey, &accs[i], ULONG_MAX, 1 );
+          fd_diff_shadow_reward( bank, &accs[i], FD_SHADOW_STAKING, reward_lamports[i]+block_rewards[i] );
+        }
         lamports_distributed     += reward_lamports[ i ];
         block_reward_distributed += block_rewards[ i ];
       } else {

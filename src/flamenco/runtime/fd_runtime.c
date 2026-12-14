@@ -1,5 +1,5 @@
 #include "fd_runtime.h"
-#include "../diff_stream/fd_diff_capture.h"
+#include "../diff_stream/fd_diff_shadow.h"
 #include "fd_bank.h"
 #include "../events/fd_event_runtime.h"
 
@@ -238,7 +238,10 @@ fd_runtime_deposit_fees( fd_bank_t *         bank,
       acc.lamports += fees; /* guaranteed to not overflow, checked above */
     }
   }
-  if( FD_LIKELY( !burn ) ) fd_stakes_update_stake_delegation( collector_id, &acc, bank, stake_history, NULL );
+  if( FD_LIKELY( !burn ) ) {
+    fd_stakes_update_stake_delegation( collector_id, &acc, bank, stake_history, NULL );
+    fd_diff_shadow_reward( bank, &acc, FD_SHADOW_FEE, fees );
+  }
   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
   return burn;
 }
@@ -277,6 +280,7 @@ fd_runtime_deposit_delegator_fees( fd_bank_t *         bank,
   if( !burn && fd_vote_account_add_pending_delegator_rewards( acc.data, acc.data_len, fees ) ) burn = 1;
 
   if( burn ) acc.lamports = pre_lamports;
+  else fd_diff_shadow_reward( bank, &acc, FD_SHADOW_FEE, fees );
   fd_accdb_svm_close_rw( bank, accdb, capture_ctx, &acc, update );
   return burn;
 }

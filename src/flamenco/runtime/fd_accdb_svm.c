@@ -1,5 +1,5 @@
 #include "fd_accdb_svm.h"
-#include "../diff_stream/fd_diff_capture.h"
+#include "../diff_stream/fd_diff_shadow.h"
 #include "fd_hashes.h"
 #include "fd_bank.h"
 #include "../capture/fd_capture_ctx.h"
@@ -113,6 +113,7 @@ fd_accdb_svm_credit( fd_bank_t *         bank,
     if( FD_UNLIKELY( is_vote_reward ) ) fd_event_runtime_reward_emit( bank, FD_EVENT_RUNTIME_REWARD_KIND_VOTE, acc.pubkey, acc.owner, lamports_pre, acc.lamports, 0UL, 0UL, 0UL );
     else                                fd_event_runtime_block_account( bank, acc.pubkey, acc.owner, acc.owner, lamports_pre, acc.lamports, acc.data_len, acc.data_len, acc.executable );
   }
+  if( is_vote_reward ) fd_diff_shadow_reward( bank, &acc, FD_SHADOW_VOTING, lamports_add );
   commit_write( bank, accdb, &acc );
 }
 

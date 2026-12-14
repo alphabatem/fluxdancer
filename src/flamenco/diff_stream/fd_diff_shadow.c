@@ -14,8 +14,8 @@
 
 struct cursor { ulong head, tail, joined, pad; };
 struct journal {
-  ulong magic, lanes, capacity, intra, sequence, fault;
-  uchar pad[208];
+  ulong magic, lanes, capacity, intra, sequence, fault, feed;
+  uchar pad[200];
   struct cursor lane[64];
 };
 struct record {
@@ -76,7 +76,7 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
                               a->prior_data, a->prior_data_len, dst );
     dst += 32UL;
   }
-  if( body && (r->kind==FD_DIFF_FULL || r->kind==FD_SHADOW_TXN) ) memcpy( dst, w->full, body );
+  if( body && (r->kind==FD_DIFF_FULL || r->kind==FD_SHADOW_TXN || r->kind==FD_SHADOW_BLOCK) ) memcpy( dst, w->full, body );
   else if( body ) {
     fd_diff_t frame = { r->slot, 1, &w->batch };
     FD_TEST( fd_diff_encode( &frame, dst, body )==body );
@@ -113,8 +113,42 @@ fd_diff_shadow_bank( uint kind, fd_bank_t const * bank, ulong parent, uchar cons
   if( kind==FD_SHADOW_BEGIN ) fd_diff_capture = &s->cap;
   struct record r = { .kind=(uchar)kind, .bank=bank->bank_seq, .slot=bank->f.slot, .base=parent,
                       .sequence=FD_ATOMIC_FETCH_AND_ADD( &s->j->sequence, 1UL )+1UL };
+  if( kind==FD_SHADOW_BASELINE ) r.flags = (uchar)s->j->feed;
   if( hash ) memcpy( r.key, hash, 32 );
   append( s, &r, NULL );
+}
+
+int
+fd_diff_shadow_feed( void ) {
+  return self && self->j->feed;
+}
+
+void
+fd_diff_shadow_slot( ulong slot ) {
+  struct record r = { .kind=FD_SHADOW_SLOT, .slot=slot,
+                      .sequence=FD_ATOMIC_FETCH_AND_ADD( &self->j->sequence, 1UL )+1UL };
+  append( self, &r, NULL );
+}
+
+void
+fd_diff_shadow_block( fd_bank_t const * bank, uchar const * hash, uchar const * parent_hash, long timestamp ) {
+  struct record r = { .kind=FD_SHADOW_BLOCK, .bank=bank->bank_seq, .slot=bank->f.slot, .base=bank->f.parent_slot,
+                      .txn=bank->f.txn_count, .lamports=bank->f.block_height,
+                      .sequence=FD_ATOMIC_FETCH_AND_ADD( &self->j->sequence, 1UL )+1UL };
+  memcpy( r.key, hash, 32 );
+  memcpy( r.owner, parent_hash, 32 );
+  struct fd_diff_write body = { .full=(uchar const *)&timestamp, .full_sz=sizeof(timestamp) };
+  append( self, &r, &body );
+}
+
+void
+fd_diff_shadow_reward( fd_bank_t const * bank, fd_acc_t const * acc, uint kind, ulong amount ) {
+  if( !fd_diff_capture || !fd_diff_shadow_feed() ) return;
+  struct record r = { .kind=FD_SHADOW_REWARD, .flags=(uchar)kind, .bank=bank->bank_seq, .slot=bank->f.slot,
+                      .txn=amount, .lamports=acc->lamports,
+                      .sequence=FD_ATOMIC_FETCH_AND_ADD( &self->j->sequence, 1UL )+1UL };
+  memcpy( r.key, acc->pubkey, 32 );
+  append( self, &r, NULL );
 }
 
 int
@@ -129,7 +163,7 @@ fd_diff_shadow_join( char const * path, ulong lane, ulong lanes ) {
   struct journal * j = map;
   ulong cap = j->capacity;
   int txns = j->magic==MAGIC_TXN;
-  if( (!txns && j->magic!=MAGIC) || lane>=lanes || lanes!=j->lanes || lanes>64UL || j->intra>1UL ||
+  if( (!txns && j->magic!=MAGIC) || lane>=lanes || lanes!=j->lanes || lanes>64UL || j->intra>1UL || j->feed>(ulong)txns ||
       cap<(32UL<<20) || cap>(1UL<<30) || !fd_ulong_is_pow2( cap ) ||
       DATA_OFF+lanes*cap!=(ulong)st.st_size || __atomic_load_n( &j->fault, __ATOMIC_ACQUIRE ) ) goto fail;
   ulong parent_sz = j->intra ? 0UL : FD_RUNTIME_ACC_SZ_MAX;
