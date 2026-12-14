@@ -72,6 +72,8 @@ struct fd_transaction_cost {
 
 typedef struct fd_transaction_cost fd_transaction_cost_t;
 
+uint fd_transaction_cost_sum( fd_transaction_cost_t const * cost );
+
 FD_PROTOTYPES_BEGIN
 
 static inline int

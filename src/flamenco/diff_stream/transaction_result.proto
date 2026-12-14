@@ -1,0 +1,48 @@
+syntax = "proto3";
+package fluxdancer;
+option go_package = "github.com/alphabatem/diff_stream/proto;diffstreampb";
+
+// Journal kind 9 provides the slot, bank, sequence and ledger transaction index.
+message TransactionResult {
+  bytes signed_transaction = 1;
+  uint64 fee = 2;
+  uint64 compute_units = 3;
+  uint64 cost_units = 4;
+  repeated Account accounts = 5; // Message order, including address-table accounts.
+  repeated bytes log_messages = 6;
+  repeated InnerInstruction inner_instructions = 7;
+  bytes return_program = 8;
+  bytes return_data = 9;
+  sint32 transaction_error = 10; // Native fd_runtime_err.h / fd_executor_err.h codes.
+  sint32 instruction_error = 11;
+  uint32 instruction_error_kind = 12;
+  optional uint32 instruction_error_index = 13;
+  optional uint32 custom_error = 14;
+  bool fees_only = 15;
+  bool noop = 16;
+  uint64 priority_fee = 17; // Already included in fee.
+  bool is_simple_vote = 18;
+  optional int64 block_time = 19; // Bank clock, Unix seconds.
+}
+message Account {
+  uint64 pre_lamports = 1;
+  uint64 post_lamports = 2;
+  bool writable = 3;
+  bytes loaded_key = 4; // Static keys are in signed_transaction.
+  TokenBalance pre_token = 5;
+  TokenBalance post_token = 6;
+}
+message TokenBalance {
+  bytes mint = 1;
+  bytes owner = 2;
+  uint64 amount = 3;
+  bool token_2022 = 4;
+  optional uint32 decimals = 5;
+}
+message InnerInstruction {
+  uint32 outer_index = 1;
+  uint32 stack_height = 2;
+  uint32 program_index = 3;
+  bytes account_indices = 4;
+  bytes data = 5;
+}

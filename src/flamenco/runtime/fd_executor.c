@@ -17,6 +17,7 @@
 #include "sysvar/fd_sysvar_rent.h"
 
 #include "../log_collector/fd_log_collector.h"
+#include "../diff_stream/fd_diff_capture.h"
 
 #include "../../disco/pack/fd_pack_tip_prog_blacklist.h"
 #include "../../ballet/txn/fd_txn_v1.h"
@@ -1127,6 +1128,9 @@ fd_execute_instr( fd_runtime_t *      runtime,
     return instr_exec_result;
   }
 
+  if( FD_UNLIKELY( fd_diff_capture && fd_diff_capture->txn && runtime->instr.stack_sz>1U ) )
+    runtime->instr.cpi_outer[instr-runtime->instr.trace] = (uchar)(runtime->instr.current_idx+1);
+
   /* `process_executable_chain()`
       https://github.com/anza-xyz/agave/blob/v4.5.0/program-runtime/src/invoke_context.rs#L630-L732 */
   fd_exec_instr_ctx_t * ctx = &runtime->instr.stack[ runtime->instr.stack_sz - 1 ];
@@ -1629,7 +1633,9 @@ fd_execute_txn( fd_runtime_t *      runtime,
                    bank->f.slot>=runtime->log.dump_proto_ctx->dump_proto_start_slot &&
                    runtime->log.dump_proto_ctx->dump_instr_to_pb;
 
-  if( FD_UNLIKELY( runtime->log.log_collector ) ) fd_log_collector_init( runtime->log.log_collector, runtime->log.enable_log_collector );
+  int capture_txn = fd_diff_capture && fd_diff_capture->txn;
+  if( FD_UNLIKELY( capture_txn ) ) memset( runtime->instr.cpi_outer, 0, sizeof(runtime->instr.cpi_outer) );
+  if( FD_UNLIKELY( runtime->log.log_collector ) ) fd_log_collector_init( runtime->log.log_collector, runtime->log.enable_log_collector || capture_txn );
 
   fd_txn_t const * txn = TXN( txn_in->txn );
   for( ushort i=0; i<txn->instr_cnt; i++ ) {

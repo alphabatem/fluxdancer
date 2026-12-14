@@ -378,18 +378,13 @@ fd_log_collector_printf_inefficient_max_512( fd_exec_instr_ctx_t * ctx,
 /* fd_log_collector_program_invoke logs:
      "Program <ProgramIdBase58> invoke [<n>]"
 
-   This function is called at the beginning of every instruction.
-   Other logs (notably success/failure) also write <ProgramIdBase58>,
-   so this function precomputes it and stores it inside the instr_ctx. */
+   The executor caches program_id_base58 before dispatch. */
 static inline void
 fd_log_collector_program_invoke( fd_exec_instr_ctx_t * ctx ) {
   if( FD_LIKELY( ctx->runtime->log.log_collector->disabled ) ) {
     return;
   }
 
-  uchar const * program_id_pubkey = ctx->txn_out->accounts.account[ ctx->instr->program_id ]->pubkey;
-  /* Cache ctx->program_id_base58 */
-  fd_base58_encode_32( program_id_pubkey, NULL, ctx->program_id_base58 );
   /* Max msg_sz: 22 - 4 + 44 + 10 = 72 < 127 => we can use printf */
   fd_log_collector_printf_dangerous_max_127( ctx, "Program %s invoke [%u]", ctx->program_id_base58, ctx->runtime->instr.stack_sz );
 }

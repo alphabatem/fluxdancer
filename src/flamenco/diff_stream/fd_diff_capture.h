@@ -27,6 +27,7 @@ struct fd_diff_capture {
   void  (*emit)( void *, struct fd_diff_write const * );
   fd_diff_update_t * runs;
   ulong run_cap;
+  void (*txn)( void *, fd_runtime_t *, fd_bank_t const *, fd_txn_in_t const *, fd_txn_out_t const * );
   uchar * parent_data; /* Optional slot-end buffer for same-bank rewrites. */
 };
 
