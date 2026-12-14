@@ -512,6 +512,18 @@ fd_accdb_read_one_nocache( fd_accdb_t *       accdb,
                            uchar *            out_data,
                            ulong *            out_data_len );
 
+/* Like read_one_nocache, copying at most cap bytes and reporting the full length. */
+int
+fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
+                           fd_accdb_fork_id_t fork_id,
+                           uchar const *      pubkey,
+                           ulong *            out_lamports,
+                           int *              out_executable,
+                           uchar *            out_owner,
+                           uchar *            out_data,
+                           ulong              cap,
+                           ulong *            out_data_len );
+
 /* Reads owner (32 bytes) and data length without acquiring account data.
    Uses cache when available, otherwise reads only the owner from disk.
    Returns FD_ACCDB_READ_ONE_NOCACHE_*; outputs are undefined on MISS. */

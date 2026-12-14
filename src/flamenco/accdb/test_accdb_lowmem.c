@@ -118,6 +118,10 @@ check_acct( fd_accdb_t * accdb, fd_accdb_fork_id_t f, ulong i, ulong v ) {
     int r = fd_accdb_read_one_nocache( accdb, f, pk, &l2, &ex, own, data, &dl );
     FD_TEST( r!=FD_ACCDB_READ_ONE_NOCACHE_MISS );
     FD_TEST( l2==val_lamports( i, v ) && dl==val_len( i, v ) && ex==(int)( i%5UL==0UL ) );
+    uchar prefix[5] = {0,0,0,0,0xA5};
+    ulong full_len;
+    FD_TEST( fd_accdb_read_one_prefix( accdb, f, pk, &l2, &ex, own, prefix, 4UL, &full_len )!=FD_ACCDB_READ_ONE_NOCACHE_MISS );
+    FD_TEST( full_len==dl && !memcmp( prefix, data, fd_ulong_min( dl, 4UL ) ) && prefix[4]==0xA5 );
     for( ulong k=0UL; k<dl; k++ ) FD_TEST( data[ k ]==val_byte( i, v, k ) );
   }
 }

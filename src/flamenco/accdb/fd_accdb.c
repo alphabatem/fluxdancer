@@ -3722,13 +3722,14 @@ fd_accdb_unwrite_one( fd_accdb_t * accdb,
 }
 
 int
-fd_accdb_read_one_nocache( fd_accdb_t *       accdb,
+fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
                            fd_accdb_fork_id_t fork_id,
                            uchar const *      pubkey,
                            ulong *            out_lamports,
                            int *              out_executable,
                            uchar *            out_owner,
                            uchar *            out_data,
+                           ulong              cap,
                            ulong *            out_data_len ) {
   /* The epoch keeps the accmeta and its record alive */
   FD_COMPILER_MFENCE();
@@ -3751,7 +3752,7 @@ fd_accdb_read_one_nocache( fd_accdb_t *       accdb,
       accdb->metrics->accounts_acquired_per_class [ fd_accdb_cache_class( data_len ) ]++;
       accdb->metrics->accounts_not_found_per_class[ fd_accdb_cache_class( data_len ) ]++;
       fd_memcpy( out_owner, hdr.owner, 32UL );
-      if( out_data && data_len ) read_full( accdb, loc_off+sizeof(fd_accdb_disk_meta_t), out_data, data_len );
+      if( out_data && data_len ) read_full( accdb, loc_off+sizeof(fd_accdb_disk_meta_t), out_data, fd_ulong_min( cap, data_len ) );
       *out_lamports   = hdr.lamports;
       *out_executable = FD_ACCDB_SIZE_EXEC( hdr.size );
       *out_data_len   = data_len;
@@ -3777,7 +3778,7 @@ fd_accdb_read_one_nocache( fd_accdb_t *       accdb,
     ulong d = FD_VOLATILE_CONST( accmeta->data );
     es       = FD_ACCDB_DATA_ES( d );
     data_len = FD_ACCDB_SIZE_DATA( es );
-    ulong read_len = out_data ? data_len : 0UL;
+    ulong read_len = out_data ? fd_ulong_min( cap, data_len ) : 0UL;
     FD_COMPILER_MFENCE();  /* the word before the line */
     if( FD_LIKELY( FD_ACCDB_SIZE_CACHE_VALID( FD_ACCDB_DATA_ES( d ) ) &&
                    fd_accdb_line_read_unheld( line_at( accdb, FD_ACCDB_DATA_CIDX( d ) ), &accmeta->data, d, out_owner, out_data, read_len ) ) ) {
@@ -3811,6 +3812,18 @@ done:
   FD_COMPILER_MFENCE();
   FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
   return result;
+}
+
+int
+fd_accdb_read_one_nocache( fd_accdb_t *       accdb,
+                           fd_accdb_fork_id_t fork_id,
+                           uchar const *      pubkey,
+                           ulong *            out_lamports,
+                           int *              out_executable,
+                           uchar *            out_owner,
+                           uchar *            out_data,
+                           ulong *            out_data_len ) {
+  return fd_accdb_read_one_prefix( accdb, fork_id, pubkey, out_lamports, out_executable, out_owner, out_data, ULONG_MAX, out_data_len );
 }
 
 int
