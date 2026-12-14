@@ -1,5 +1,6 @@
 #include "fd_diff_shadow.h"
 #include "../runtime/fd_hashes.h"
+#include "fd_diff_txn.h"
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -8,6 +9,7 @@
 
 /* Shared with shadow/ring.go. All words are little endian on the native x86 build. */
 #define MAGIC 0x3257444853444646UL
+#define MAGIC_TXN 0x3357444853444646UL
 #define DATA_OFF 4096UL
 
 struct cursor { ulong head, tail, joined, pad; };
@@ -29,6 +31,7 @@ struct shadow {
   struct cursor * lane;
   uchar * data;
   ulong capacity;
+  uchar * txn_buf;
   fd_acc_t const * account;
   fd_diff_update_t runs[128];
   struct fd_diff_capture cap;
@@ -73,7 +76,7 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
                               a->prior_data, a->prior_data_len, dst );
     dst += 32UL;
   }
-  if( body && r->kind==FD_DIFF_FULL ) memcpy( dst, w->full, body );
+  if( body && (r->kind==FD_DIFF_FULL || r->kind==FD_SHADOW_TXN) ) memcpy( dst, w->full, body );
   else if( body ) {
     fd_diff_t frame = { r->slot, 1, &w->batch };
     FD_TEST( fd_diff_encode( &frame, dst, body )==body );
@@ -90,6 +93,17 @@ shadow_emit( void * ctx, struct fd_diff_write const * w ) {
   memcpy( r.key, w->batch.account, 32 ); memcpy( r.owner, w->batch.program, 32 );
   append( s, &r, w );
   s->account=NULL;
+}
+
+static void
+shadow_txn( void * ctx, fd_runtime_t * rt, fd_bank_t const * bank, fd_txn_in_t const * in, fd_txn_out_t const * out ) {
+  struct shadow * s = ctx;
+  struct record r = { .kind=FD_SHADOW_TXN, .bank=bank->bank_seq, .slot=bank->f.slot, .txn=in->index_in_slot,
+                      .sequence=FD_ATOMIC_FETCH_AND_ADD( &s->j->sequence, 1UL )+1UL };
+  ulong sz = fd_diff_txn_encode( s->txn_buf, FD_DIFF_TXN_MAX, rt, bank, in, out );
+  if( FD_UNLIKELY( !sz ) ) { FD_ATOMIC_CAS( &s->j->fault, 0UL, r.sequence ); fd_diff_capture=NULL; return; }
+  struct fd_diff_write body = { .full=s->txn_buf, .full_sz=sz };
+  append( s, &r, &body );
 }
 
 void
@@ -114,15 +128,18 @@ fd_diff_shadow_join( char const * path, ulong lane, ulong lanes ) {
   if( map==MAP_FAILED ) return -1;
   struct journal * j = map;
   ulong cap = j->capacity;
-  if( j->magic!=MAGIC || lane>=lanes || lanes!=j->lanes || lanes>64UL || j->intra>1UL ||
+  int txns = j->magic==MAGIC_TXN;
+  if( (!txns && j->magic!=MAGIC) || lane>=lanes || lanes!=j->lanes || lanes>64UL || j->intra>1UL ||
       cap<(32UL<<20) || cap>(1UL<<30) || !fd_ulong_is_pow2( cap ) ||
       DATA_OFF+lanes*cap!=(ulong)st.st_size || __atomic_load_n( &j->fault, __ATOMIC_ACQUIRE ) ) goto fail;
-  struct shadow * s = calloc( 1, sizeof(*s)+(j->intra ? 0UL : FD_RUNTIME_ACC_SZ_MAX) );
+  ulong parent_sz = j->intra ? 0UL : FD_RUNTIME_ACC_SZ_MAX;
+  struct shadow * s = calloc( 1, sizeof(*s)+parent_sz+(txns && lane ? FD_DIFF_TXN_MAX : 0UL) );
   if( !s ) goto fail;
   if( __atomic_exchange_n( &j->lane[lane].joined, 1UL, __ATOMIC_ACQ_REL ) ) { free(s); goto fail; }
   s->j=j; s->capacity=cap; s->lane=&j->lane[lane];
   s->data    = (uchar *)map+DATA_OFF+lane*cap;
-  s->cap = (struct fd_diff_capture){ s, &j->sequence, shadow_base, shadow_emit, s->runs, 128, j->intra ? NULL : (uchar *)(s+1) };
+  s->cap = (struct fd_diff_capture){ s, &j->sequence, shadow_base, shadow_emit, s->runs, 128, txns && lane ? shadow_txn : NULL, j->intra ? NULL : (uchar *)(s+1) };
+  if( txns && lane ) s->txn_buf=(uchar *)(s+1)+parent_sz;
   self=s; fd_diff_capture=lane ? &s->cap : NULL;
   return 0;
 fail:

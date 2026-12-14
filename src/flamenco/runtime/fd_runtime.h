@@ -99,6 +99,7 @@ struct fd_runtime {
        an instruction for execution. */
     fd_instr_info_t trace[ FD_MAX_INSTRUCTION_TRACE_LENGTH+1UL ];
     ulong           trace_length;
+    uchar           cpi_outer[ FD_MAX_INSTRUCTION_TRACE_LENGTH+1UL ]; /* Captured outer index + 1. */
     /* The current instruction index being executed */
     int             current_idx;
   } instr;

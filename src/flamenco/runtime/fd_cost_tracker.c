@@ -297,8 +297,8 @@ calculate_transaction_cost( fd_bank_t *          bank,
 }
 
 /* https://github.com/anza-xyz/agave/blob/v4.5.0/cost-model/src/transaction_cost.rs#L13-L19 */
-static inline uint
-transaction_cost_sum( fd_transaction_cost_t const * txn_cost ) {
+uint
+fd_transaction_cost_sum( fd_transaction_cost_t const * txn_cost ) {
   /* https://github.com/anza-xyz/agave/blob/v4.5.0/cost-model/src/transaction_cost.rs#L13-L19 */
   fd_usage_cost_details_t const * usage_cost = &txn_cost->transaction;
   uint                            cost       = 0U;
@@ -324,7 +324,7 @@ would_fit( fd_cost_tracker_t const *     cost_tracker,
            fd_transaction_cost_t const * tx_cost ) {
 
   /* https://github.com/anza-xyz/agave/blob/v4.5.0/cost-model/src/cost_tracker.rs#L238-L241 */
-  uint cost = transaction_cost_sum( tx_cost );
+  uint cost = fd_transaction_cost_sum( tx_cost );
 
   /* https://github.com/anza-xyz/agave/blob/v4.5.0/cost-model/src/cost_tracker.rs#L244-L247 */
   if( FD_UNLIKELY( fd_ulong_sat_add( cost_tracker->block_cost, cost )>cost_tracker->block_cost_limit ) ) {
@@ -449,7 +449,7 @@ fd_cost_tracker_try_add_cost( fd_cost_tracker_t * cost_tracker,
 
   /* Note: We purposely omit signature counts updates since they're not relevant to cost calculations right now. */
   cost_tracker->allocated_accounts_data_size += get_allocated_accounts_data_size( &txn_out->details.txn_cost );
-  add_transaction_execution_cost( cost_tracker, txn_out, transaction_cost_sum( &txn_out->details.txn_cost ) );
+  add_transaction_execution_cost( cost_tracker, txn_out, fd_transaction_cost_sum( &txn_out->details.txn_cost ) );
 
   fd_rwlock_unwrite( &cost_tracker_outer->lock );
   return FD_COST_TRACKER_SUCCESS;
