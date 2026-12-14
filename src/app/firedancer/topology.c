@@ -1423,12 +1423,13 @@ fd_topo_initialize( config_t * config ) {
 
   /* Each shred tile publishes the highest slot it relayed on turbine
      (getMaxRetransmitSlot) into an fseq that rpc reads on request. */
-  if( FD_UNLIKELY( rpc_enabled ) ) {
-    fd_topo_tile_t * rpc_tile = &topo->tiles[ fd_topo_find_tile( topo, "rpc", 0UL ) ];
+  if( FD_UNLIKELY( rpc_enabled || config->capture.diff_shadow_path[0] ) ) {
     FOR(shred_tile_cnt) {
       fd_topo_obj_t * fseq_obj = fd_topob_obj( topo, "fseq", "metric" );
       fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "shred", i ) ], fseq_obj, FD_SHMEM_JOIN_MODE_READ_WRITE );
-      fd_topob_tile_uses( topo, rpc_tile,                                              fseq_obj, FD_SHMEM_JOIN_MODE_READ_ONLY  );
+      if( rpc_enabled ) fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "rpc", 0UL ) ], fseq_obj, FD_SHMEM_JOIN_MODE_READ_ONLY );
+      if( config->capture.diff_shadow_path[0] )
+        fd_topob_tile_uses( topo, &topo->tiles[ fd_topo_find_tile( topo, "replay", 0UL ) ], fseq_obj, FD_SHMEM_JOIN_MODE_READ_ONLY );
       FD_TEST( fd_pod_insertf_ulong( topo->props, fseq_obj->id, "shred_rtx.%lu", i ) );
     }
   }

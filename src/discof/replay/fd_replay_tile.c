@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <linux/futex.h> /* FUTEX_WAKE */
 #include "../../flamenco/diff_stream/fd_diff_shadow.h"
+#include "../../util/pod/fd_pod_format.h"
 #include <sys/syscall.h> /* SYS_futex */
 #include <unistd.h> /* syscall(2) */
 
@@ -1322,9 +1323,17 @@ publish_slot_completed( fd_replay_tile_t *        ctx,
   }
 
   fd_hash_t const * bank_hash  = &bank->f.bank_hash;
-  fd_diff_shadow_bank( is_initial ? FD_SHADOW_BASELINE : FD_SHADOW_COMPLETE, bank, 0UL, bank_hash->uc );
   fd_hash_t const * block_hash = fd_blockhash_queues_peek_last_hash( fd_bank_blockhash_queues( bank ), bank->blockhash_queues_fork_id );
   FD_TEST( block_hash );
+
+  if( FD_UNLIKELY( !is_initial && fd_diff_shadow_feed() ) ) {
+    fd_bank_t * parent = fd_banks_bank_query( ctx->banks, bank->parent_idx );
+    fd_hash_t const * prev = fd_blockhash_queues_peek_last_hash( fd_bank_blockhash_queues( parent ), parent->blockhash_queues_fork_id );
+    fd_sol_sysvar_clock_t clock;
+    FD_TEST( prev && fd_sysvar_clock_read( ctx->accdb, bank->accdb_fork_id, &clock ) );
+    fd_diff_shadow_block( bank, block_hash->uc, prev->uc, clock.unix_timestamp );
+  }
+  fd_diff_shadow_bank( is_initial ? FD_SHADOW_BASELINE : FD_SHADOW_COMPLETE, bank, 0UL, bank_hash->uc );
 
   if( FD_LIKELY( !is_initial ) ) fd_txncache_finalize_fork( ctx->txncache, bank->txncache_fork_id, 0UL, block_hash->uc );
 
@@ -2373,7 +2382,8 @@ static void
 publish_root_advanced( fd_replay_tile_t *  ctx,
                        fd_stem_context_t * stem,
                        fd_bank_t *         bank ) {
-  fd_diff_shadow_bank( FD_SHADOW_ROOT, bank, 0UL, bank->f.bank_hash.uc );
+  int healthy = fd_diff_shadow_feed() && wait_info_healthy( ctx->caught_up, ctx->catch_up_max_fec_slot, ctx->reset_slot );
+  fd_diff_shadow_bank( FD_SHADOW_ROOT, bank, healthy ? (ulong)fd_log_wallclock() : 0UL, bank->f.bank_hash.uc );
 
   /* If the new consensus root is in the next epoch from the one the
      replay tile currently holds, send the next epoch's leader schedule.
@@ -5135,6 +5145,16 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->votor_parent_ready_slot = 0UL;
   for( ulong i=0UL; i<FD_NUM_SLOTS_FOR_REWARD+FD_VOTOR_SLOTS_PER_WINDOW+1UL; i++ ) ctx->votor_reward[ i ].slot = ULONG_MAX;
 
+  ctx->shred_slot = ctx->shred_rtx_cnt = 0UL;
+  if( fd_diff_shadow_feed() ) {
+    ctx->shred_rtx_cnt = fd_topo_tile_name_cnt( topo, "shred" );
+    for( ulong i=0UL; i<ctx->shred_rtx_cnt; i++ ) {
+      ulong id = fd_pod_queryf_ulong( topo->props, ULONG_MAX, "shred_rtx.%lu", i );
+      FD_TEST( id!=ULONG_MAX );
+      ctx->shred_rtx[i] = fd_fseq_join( fd_topo_obj_laddr( topo, id ) );
+    }
+  }
+
   ctx->caught_up                = 0;
   ctx->catch_up_max_fec_slot    = ULONG_MAX;
   ctx->catch_up_tip_advance_cnt = 0UL;
@@ -5329,6 +5349,13 @@ populate_allowed_fds( fd_topo_t const *      topo,
 static inline void
 during_housekeeping( fd_replay_tile_t * ctx ) {
   wait_info_publish( ctx );
+  for( ulong i=0UL; i<ctx->shred_rtx_cnt; i++ ) {
+    ulong slot = fd_fseq_query( ctx->shred_rtx[i] );
+    if( FD_UNLIKELY( slot!=ULONG_MAX && slot>ctx->shred_slot ) ) {
+      ctx->shred_slot = slot;
+      fd_diff_shadow_slot( slot );
+    }
+  }
 
   if( FD_UNLIKELY( fd_clock_tile_recal_due( ctx->clock ) ) ) fd_clock_tile_recal( ctx->clock );
 

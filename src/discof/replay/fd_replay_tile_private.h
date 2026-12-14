@@ -573,6 +573,8 @@ struct fd_replay_tile {
      replayable FECs in order and their slots track replay itself. */
   int         caught_up;
   ulong       catch_up_max_fec_slot;
+  ulong       shred_rtx_cnt, shred_slot;
+  ulong const * shred_rtx[ FD_TOPO_MAX_TILES ];
   ulong       catch_up_tip_advance_cnt;
   long        boot_timestamp_nanos;
 

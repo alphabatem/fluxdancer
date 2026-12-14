@@ -75,6 +75,31 @@ branch( fd_accdb_fork_id_t parent, ulong slot, ulong parent_seq ) {
   fd_diff_shadow_bank( FD_SHADOW_BEGIN, &bank, parent_seq, NULL );
 }
 
+static void
+check_feed( void ) {
+  ulong head = read_word( 256UL );
+  uchar hash[32] = {1}, prev[32] = {2};
+  fd_acc_t acc = { .pubkey={3}, .lamports=77UL };
+  bank.f.parent_slot = 9UL;
+  bank.f.txn_count = 12UL;
+  bank.f.block_height = 87UL;
+  fd_diff_shadow_bank( FD_SHADOW_BASELINE, &bank, 0UL, hash );
+  fd_diff_shadow_slot( 42UL );
+  fd_diff_shadow_reward( &bank, &acc, FD_SHADOW_STAKING, 7UL );
+  fd_diff_shadow_block( &bank, hash, prev, -17L );
+  fd_diff_shadow_bank( FD_SHADOW_ROOT, &bank, 123UL, hash );
+  uchar b[608];
+  FD_TEST( read_word( 256UL )==head+sizeof(b) );
+  FD_TEST( pread( fd, b, sizeof(b), (off_t)(4096UL+head) )==sizeof(b) );
+  FD_TEST( b[4]==FD_SHADOW_BASELINE && b[5]==1 && b[56]==1 );
+  FD_TEST( b[124]==FD_SHADOW_SLOT && FD_LOAD( ulong, b+136 )==42UL );
+  FD_TEST( b[244]==FD_SHADOW_REWARD && b[245]==FD_SHADOW_STAKING && b[296]==3 );
+  FD_TEST( FD_LOAD( ulong, b+280 )==7UL && FD_LOAD( ulong, b+288 )==77UL );
+  FD_TEST( b[364]==FD_SHADOW_BLOCK && b[416]==1 && b[448]==2 && FD_LOAD( long, b+480 )==-17L );
+  FD_TEST( FD_LOAD( ulong, b+392 )==9UL && FD_LOAD( ulong, b+400 )==12UL && FD_LOAD( ulong, b+408 )==87UL );
+  FD_TEST( b[492]==FD_SHADOW_ROOT && FD_LOAD( ulong, b+520 )==123UL );
+}
+
 int
 main( int argc, char ** argv ) {
   fd_svm_mini_limits_t limits[1];
@@ -104,6 +129,7 @@ main( int argc, char ** argv ) {
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
   write_key( 0, intra ? -1 : 10, 60, intra ? FD_DIFF_FULL : FD_DIFF_PATCH );
+  if( fd_diff_shadow_feed() ) check_feed();
   FD_TEST( !read_word( 40UL ) );
   close( fd );
   fd_diff_capture=NULL;
