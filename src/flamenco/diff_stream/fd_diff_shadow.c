@@ -143,7 +143,7 @@ fd_diff_shadow_block( fd_bank_t const * bank, uchar const * hash, uchar const * 
 
 void
 fd_diff_shadow_reward( fd_bank_t const * bank, fd_acc_t const * acc, uint kind, ulong amount ) {
-  if( !fd_diff_capture || !fd_diff_shadow_feed() ) return;
+  if( !fd_diff_shadow_feed() || fd_diff_capture!=&self->cap ) return;
   struct record r = { .kind=FD_SHADOW_REWARD, .flags=(uchar)kind, .bank=bank->bank_seq, .slot=bank->f.slot,
                       .txn=amount, .lamports=acc->lamports,
                       .sequence=FD_ATOMIC_FETCH_AND_ADD( &self->j->sequence, 1UL )+1UL };
