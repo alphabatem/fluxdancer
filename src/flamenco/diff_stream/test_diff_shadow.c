@@ -135,6 +135,12 @@ main( int argc, char ** argv ) {
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
   write_key( 0, intra ? -1 : 10, 60, intra ? FD_DIFF_FULL : FD_DIFF_PATCH );
+  uchar prior[4096] = {0}, data[4096] = {0};
+  for( ulong i=0; i<157; i++ ) data[16*i] = 1;
+  fd_acc_t sparse = { .lamports=1, .prior_lamports=1, .data=data, .data_len=sizeof(data), .prior_data=prior, .prior_data_len=sizeof(prior) };
+  ulong head = read_word( 256UL );
+  fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
+  FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
   if( fd_diff_shadow_feed() ) check_feed();
   FD_TEST( !read_word( 40UL ) );
   close( fd );
