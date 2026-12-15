@@ -33,7 +33,7 @@ struct shadow {
   ulong capacity;
   uchar * txn_buf;
   fd_acc_t const * account;
-  fd_diff_update_t runs[128];
+  fd_diff_update_t runs[1024];
   struct fd_diff_capture cap;
 };
 static __thread struct shadow * self;
@@ -172,7 +172,7 @@ fd_diff_shadow_join( char const * path, ulong lane, ulong lanes ) {
   if( __atomic_exchange_n( &j->lane[lane].joined, 1UL, __ATOMIC_ACQ_REL ) ) { free(s); goto fail; }
   s->j=j; s->capacity=cap; s->lane=&j->lane[lane];
   s->data    = (uchar *)map+DATA_OFF+lane*cap;
-  s->cap = (struct fd_diff_capture){ s, &j->sequence, shadow_base, shadow_emit, s->runs, 128, txns && lane ? shadow_txn : NULL, j->intra ? NULL : (uchar *)(s+1) };
+  s->cap = (struct fd_diff_capture){ s, &j->sequence, shadow_base, shadow_emit, s->runs, sizeof(s->runs)/sizeof(*s->runs), txns && lane ? shadow_txn : NULL, j->intra ? NULL : (uchar *)(s+1) };
   if( txns && lane ) s->txn_buf=(uchar *)(s+1)+parent_sz;
   self=s; fd_diff_capture=lane ? &s->cap : NULL;
   return 0;
