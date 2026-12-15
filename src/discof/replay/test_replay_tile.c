@@ -4677,6 +4677,10 @@ test_ag_skip_timeout_cancels_replay( fd_wksp_t * wksp ) {
   FD_TEST( !mock_sched_abandon_cnt && b1->state==FD_BANK_STATE_FROZEN );
 
   msg->skip_timeout = (fd_votor_skip_timeout_t){ .slot = 2UL };
+  ctx->supports_leader = 0;
+  FD_TEST( !returnable_frag( ctx, TEST_VOTOR_IN_IDX, 0UL, FD_VOTOR_SIG_SKIP_TIMEOUT, chunk, sizeof(fd_votor_msg_t), 0UL, 0UL, 0UL, test_stem ) );
+  FD_TEST( !mock_sched_abandon_cnt && b2->state==FD_BANK_STATE_REPLAYABLE );
+  ctx->supports_leader = 1;
   FD_TEST( !returnable_frag( ctx, TEST_VOTOR_IN_IDX, 0UL, FD_VOTOR_SIG_SKIP_TIMEOUT, chunk, sizeof(fd_votor_msg_t), 0UL, 0UL, 0UL, test_stem ) );
   FD_TEST( mock_sched_abandon_cnt==1UL && mock_sched_abandon_idx==b2->idx );
   FD_TEST( b2->state==FD_BANK_STATE_DEAD && b3->state==FD_BANK_STATE_DEAD && !b2->refcnt );

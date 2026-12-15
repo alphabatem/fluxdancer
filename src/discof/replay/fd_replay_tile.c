@@ -4631,6 +4631,8 @@ returnable_frag( fd_replay_tile_t *  ctx,
         fd_votor_parent_ready_t const * parent_ready = fd_chunk_to_laddr( ctx->in[ in_idx ].mem, chunk );
         ctx->votor_parent_ready_slot = fd_ulong_max( ctx->votor_parent_ready_slot, parent_ready->slot );
       } else if( FD_UNLIKELY( sig==FD_VOTOR_SIG_SKIP_TIMEOUT ) ) {
+        /* A local voting deadline says nothing about an observer's historical bank. */
+        if( !ctx->supports_leader && !ctx->has_vote_account ) break;
         fd_votor_skip_timeout_t const * skip_timeout = fd_chunk_to_laddr( ctx->in[ in_idx ].mem, chunk );
         if( FD_UNLIKELY( skip_timeout->slot<=ctx->votor_final->slot ) ) break;
         for( ulong idx=0UL; idx<ctx->block_id_len; idx++ ) {
