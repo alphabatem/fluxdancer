@@ -465,7 +465,9 @@ poll_rx( fd_sock_tile_t *    ctx,
     FD_LOG_ERR(( "Batch is not clean" ));
   }
   ctx->tx_idle_cnt = 0; /* restart TX polling */
-  long wait_ns = ctx->lo_ifindex ? (long)((double)fd_long_max( stem->then-fd_tickcount(), 0L )/ctx->tick_per_ns) : 0L;
+  /* In efficient mode let RX wake the idle tile. TX links need a bounded recheck. */
+  long wait_ns = stem->sleep ? 50000L : 0L;
+  if( ctx->lo_ifindex ) wait_ns = (long)((double)fd_long_max( stem->then-fd_tickcount(), 0L )/ctx->tick_per_ns);
   struct timespec ts = { .tv_sec = wait_ns/1000000000L, .tv_nsec = wait_ns%1000000000L };
   if( FD_UNLIKELY( ppoll( ctx->pollfd, ctx->sock_cnt, &ts, NULL )<0 ) ) {
     if( FD_UNLIKELY( errno==EINTR ) ) return 0UL;
