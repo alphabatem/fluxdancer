@@ -1,6 +1,6 @@
 /* The mwaitx tile converts doorbell rings into futex wakes: it naps in
    hardware wake-on-store on the doorbell cache line (umonitor/umwait
-   on Intel, monitorx/mwaitx on AMD, pause spin fallback), and is the
+   on Intel, monitorx/mwaitx on AMD, timed futex fallback), and is the
    sole issuer of FUTEX_WAKE in the system (a tile parked in epoll on
    its own fds is woken through its eventfd instead).  It also services
    parked tiles' deadlines and runs the verifying sweep (seq_mirror vs
@@ -113,15 +113,15 @@ before_credit( fd_mwaitx_tile_t *   ctx,
   /* Nap and wake in separate stem iterations, so the nap is billed
      idle and only the wakes are billed busy. */
   if( FD_LIKELY( !ctx->napped ) ) {
-    long deadline = stem->now+MWAITX_NAP_TICKS;
 #if FD_HAS_X86
-    if(      FD_LIKELY( ctx->has_waitpkg ) ) idle_umwait( ctx->sleep->doorbell, deadline );
+    if(      FD_LIKELY( ctx->has_waitpkg ) ) idle_umwait( ctx->sleep->doorbell, stem->now+MWAITX_NAP_TICKS );
     else if( FD_LIKELY( ctx->has_mwaitx  ) ) idle_mwaitx( ctx->sleep->doorbell, MWAITX_NAP_TICKS );
     else
 #endif
-    while( FD_LIKELY( fd_tickcount()<deadline ) ) {
-      if( FD_UNLIKELY( doorbell_rung( ctx->sleep->doorbell ) ) ) break;
-      FD_SPIN_PAUSE();
+    if( !doorbell_rung( ctx->sleep->doorbell ) ) {
+      /* Stores do not wake a futex. Poll twice per sweep and never sleep past the next sweep. */
+      long until = fd_long_min( ctx->next_sweep, stem->now+MWAITX_NAP_TICKS/2L );
+      fd_sleep_park_wait( ctx->sleep->doorbell, until, ctx->sleep->tick_per_ns );
     }
 
     ctx->metrics_nap++;
@@ -230,7 +230,7 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->metrics_deadline = 0UL;
   ctx->metrics_sweep    = 0UL;
 
-  if( FD_UNLIKELY( !ctx->has_waitpkg && !ctx->has_mwaitx ) ) FD_LOG_WARNING(( "cpu has neither waitpkg nor mwaitx, mwaitx tile will spin" ));
+  if( FD_UNLIKELY( !ctx->has_waitpkg && !ctx->has_mwaitx ) ) FD_LOG_NOTICE(( "cpu has neither waitpkg nor mwaitx, using timed futex polling" ));
 
   ulong scratch_top = FD_SCRATCH_ALLOC_FINI( l, scratch_align() );
   if( FD_UNLIKELY( scratch_top > (ulong)scratch + scratch_footprint( tile ) ) )
