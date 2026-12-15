@@ -83,6 +83,12 @@ check_feed( void ) {
   bank.f.parent_slot = 9UL;
   bank.f.txn_count = 12UL;
   bank.f.block_height = 87UL;
+  struct fd_diff_capture * active = fd_diff_capture;
+  struct fd_diff_capture verifier = {0};
+  fd_diff_capture = &verifier;
+  fd_diff_shadow_reward( &bank, &acc, FD_SHADOW_FEE, 7UL );
+  FD_TEST( read_word( 256UL )==head );
+  fd_diff_capture = active;
   fd_diff_shadow_bank( FD_SHADOW_BASELINE, &bank, 0UL, hash );
   fd_diff_shadow_slot( 42UL );
   fd_diff_shadow_reward( &bank, &acc, FD_SHADOW_STAKING, 7UL );
