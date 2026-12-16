@@ -322,6 +322,14 @@ test_snapshot( void ) {
   FD_LOG_NOTICE(( "incremental root: %lu slots from the load's hint", hints ));
   FD_TEST( hints>0UL );   /* every incremental key was found in L at load: no root-time L search */
 
+  key_of( 5UL, key );  /* incremental metadata in R, payload on disk */
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  ulong promoted = fd_accdb_shmetrics( accdb )->loc_promoted;
+  fd_accdb_readahead( accdb, key );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+  check_acct( accdb, inc, 5UL, ver[5] );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_promoted==promoted );
+
   for( ulong i=0UL; i<n; i++ ) {
     check_acct( accdb, inc, i, ver[ i ] );
     if( !(i&255UL) ) bg( accdb );

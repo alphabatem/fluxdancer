@@ -1727,7 +1727,13 @@ void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
   if( !loc_on( accdb ) ) return;
   ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
-  if( FD_VOLATILE_CONST( accdb->acc_map[idx] )!=UINT_MAX ) return;
+  /* R can outlive its data.  Skip hot heads and obvious hash collisions. */
+  uint a = FD_VOLATILE_CONST( accdb->acc_map[ idx ] );
+  if( a!=UINT_MAX ) {
+    fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
+    if( FD_ACCDB_SIZE_CACHE_VALID( FD_VOLATILE_CONST( m->executable_size ) ) ) return;
+    if( FD_VOLATILE_CONST( m->key.pubkey[0] )!=pubkey[0] ) return;
+  }
   loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA );
 }
 
@@ -3305,6 +3311,14 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
 
   // PHASE 5.
   //   Read cold accounts from disk.
+
+  /* Overlap later payloads with the first read, including hits in R. */
+  if( FD_UNLIKELY( cold_cnt>1UL && loc_on( accdb ) ) ) {
+    for( ulong k=1UL; k<cold_cnt; k++ ) {
+      fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ cold[ k ] ] ];
+      if( m->lamports ) readahead( accdb->fd, (long)fd_accdb_acc_offset( m ), rec_sz( m->executable_size ) );
+    }
+  }
 
   for( ulong k=0UL; k<cold_cnt; k++ ) {
     ulong                   i = cold[ k ];
