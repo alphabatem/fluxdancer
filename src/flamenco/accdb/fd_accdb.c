@@ -1712,6 +1712,25 @@ loc_promote( fd_accdb_t *                 accdb,
 
 #define LOC_RA_BATCH_MAX (FD_ACCDB_MAX_ACQUIRE_CNT>FD_ACCDB_SNAPSHOT_WRITE_BATCH_MAX ? FD_ACCDB_MAX_ACQUIRE_CNT : FD_ACCDB_SNAPSHOT_WRITE_BATCH_MAX)
 
+static inline void
+loc_readahead_key( fd_accdb_t * accdb, fd_accdb_loc_key_t key, ulong ra_sz ) {
+  fd_accdb_loc_iter_t it[1];
+  for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key, it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
+    ulong w = FD_VOLATILE_CONST( *s );
+    if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
+    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
+    FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
+  }
+}
+
+void
+fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
+  if( !loc_on( accdb ) ) return;
+  ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
+  if( FD_VOLATILE_CONST( accdb->acc_map[idx] )!=UINT_MAX ) return;
+  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA );
+}
+
 static void
 loc_readahead_batch( fd_accdb_t *          accdb,
                      ulong                 cnt,
@@ -1728,15 +1747,7 @@ loc_readahead_batch( fd_accdb_t *          accdb,
     miss_cnt++;
   }
   if( FD_LIKELY( miss_cnt<2UL ) ) return;
-  for( ulong k=0UL; k<miss_cnt; k++ ) {
-    fd_accdb_loc_iter_t it[1];
-    for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key[ k ], it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
-      ulong w = FD_VOLATILE_CONST( *s );
-      if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
-      readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
-      FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
-    }
-  }
+  for( ulong k=0UL; k<miss_cnt; k++ ) loc_readahead_key( accdb, key[k], ra_sz );
 }
 
 /* loc_acquire resolves an R miss in acquire: promote pubkey's L record
