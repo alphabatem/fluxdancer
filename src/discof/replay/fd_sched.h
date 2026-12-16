@@ -691,6 +691,10 @@ fd_sched_set_bypass_alut_resolution( fd_sched_t * sched, int bypass_alut_resolut
 void
 fd_sched_set_cert_dispatch( fd_sched_t * sched, int cert_dispatch );
 
+/* Disable before ingest to batch additions after the final FEC set. */
+void
+fd_sched_set_lthash_speculation( fd_sched_t * sched, int enabled );
+
 /* fd_sched_set_sigverify_group sets the signature count a sigverify
    task collects before it goes out, in [1,FD_SCHED_SIGVERIFY_SIG_PARA],
    FD_ED25519_VERIFIER_GROUP by default.  This is intended for
