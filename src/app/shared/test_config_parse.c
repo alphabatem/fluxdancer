@@ -131,6 +131,7 @@ failover_is_valid( config_t *   config,
   FD_TEST( pid>=0 );
   if( FD_UNLIKELY( !pid ) ) {
     config->firedancer.development.genesis.max_file_size_mib = 4055UL;
+    config->firedancer.layout.enable_failover                = 1;
     config->firedancer.failover.enabled                      = enabled;
     config->firedancer.failover.boot_to_standby              = boot_to_standby;
     config->firedancer.failover.listen_port                  = listen_port;
