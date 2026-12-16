@@ -2485,6 +2485,10 @@ telemetry = true
         # frequent partition rotations.
         partition_size_gib = 32
 
+        # Minimum time between 16 MiB compaction batches on shared disks.
+        # Zero disables pacing. A backlog of partitions bypasses the delay.
+        compaction_interval_ms = 0
+
     [development.hugetlbfs]
         # If true the hugetlbfs mounts created by the `hugetlbfs`
         # configure stage are mounted with a `min_size=` option, so the

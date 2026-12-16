@@ -10,6 +10,7 @@
 #include "../../disco/metrics/fd_metrics.h"
 #include "../../disco/events/generated/fd_event_gen.h"
 #include "../../tango/fseq/fd_fseq.h"
+#include "../../tango/tempo/fd_tempo.h"
 #include "../../util/pod/fd_pod.h"
 
 #include "fd_accdb.h"
@@ -190,6 +191,8 @@ unprivileged_init( fd_topo_t const *      topo,
 
   ctx->accdb = fd_accdb_join( fd_accdb_new( _accdb, accdb_shmem, FD_ACCDB_FD_RW, external_epoch_cnt, external_epoch_slots, NULL, 0UL, 1 ) );
   FD_TEST( ctx->accdb );
+  if( tile->accdb.compaction_interval_ms )
+    fd_accdb_set_compaction_interval( ctx->accdb, (long)( fd_tempo_tick_per_ns( NULL )*1e6*(double)tile->accdb.compaction_interval_ms ) );
 
   ulong progcache_obj_id = fd_pod_query_ulong( topo->props, "progcache", ULONG_MAX );
   ctx->progcache_enabled = ( progcache_obj_id!=ULONG_MAX );

@@ -366,6 +366,7 @@ struct fd_config {
 
     struct {
       ulong partition_size_gib;
+      uint  compaction_interval_ms;
     } accdb;
 
     struct {
