@@ -1,7 +1,7 @@
 /* The mwaitx tile converts doorbell rings into futex wakes: it naps in
    hardware wake-on-store on the doorbell cache line (umonitor/umwait
    on Intel, monitorx/mwaitx on AMD, timed futex fallback), and is the
-   sole issuer of FUTEX_WAKE in the system (a tile parked in epoll on
+   default issuer of FUTEX_WAKE (a tile parked in epoll on
    its own fds is woken through its eventfd instead).  It also services
    parked tiles' deadlines and runs the verifying sweep (seq_mirror vs
    seq_snap).  Lost-doorbell latency includes producer mirror updates
@@ -232,6 +232,7 @@ unprivileged_init( fd_topo_t const *      topo,
 
   if( FD_UNLIKELY( !ctx->has_waitpkg && !ctx->has_mwaitx ) ) FD_LOG_NOTICE(( "cpu has neither waitpkg nor mwaitx, using timed futex polling" ));
 
+  FD_VOLATILE( ctx->sleep->direct_replay ) = (ulong)( !ctx->has_waitpkg && !ctx->has_mwaitx );
   ulong scratch_top = FD_SCRATCH_ALLOC_FINI( l, scratch_align() );
   if( FD_UNLIKELY( scratch_top > (ulong)scratch + scratch_footprint( tile ) ) )
     FD_LOG_ERR(( "scratch overflow %lu %lu %lu", scratch_top - (ulong)scratch - scratch_footprint( tile ), scratch_top, (ulong)scratch + scratch_footprint( tile ) ));

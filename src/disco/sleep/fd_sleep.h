@@ -18,7 +18,7 @@
                sweep (seq_mirror vs seq_snap).  Lost-doorbell latency
                includes producer mirror updates (STEM_LAZY for stem
                producers), bounded by the park cap.  The only
-               FUTEX_WAKE issuer.
+               FUTEX_WAKE issuer except for direct replay handoffs.
 
    word 0 = parked, nonzero = running (the value says why).  The
    doorbell is a hint: truth is level triggered (seqs, deadline) and
@@ -57,7 +57,8 @@ struct __attribute__((aligned(FD_SLEEP_ALIGN))) fd_sleep_private {
   ulong parked_bits[ FD_SLEEP_BITS_CNT ];
   ulong  magic;       /* ==FD_SLEEP_MAGIC, off the parked_bits line */
   double tick_per_ns; /* fd_tickcount ticks per ns, for futex deadlines */
-  ulong  pad0[ 6 ];
+  ulong  direct_replay; /* no hardware doorbell waits */
+  ulong  pad0[ 5 ];
 
   /* Locked OR on wake edges; the line mwaitx monitors.  Own line. */
   ulong doorbell[ FD_SLEEP_BITS_CNT ];
@@ -68,7 +69,7 @@ struct __attribute__((aligned(FD_SLEEP_ALIGN))) fd_sleep_private {
   ulong credit_bits[ FD_SLEEP_BITS_CNT ];
   ulong pad2[ 8 ];
 
-  /* Indexed by tile->id; written by the owner and mwaitx only */
+  /* Indexed by tile->id; written by the owner and its wakers */
   struct __attribute__((aligned(64UL))) {
     ulong word;      /* futex word: 0 parked, 1 running */
     ulong pad0;
@@ -89,7 +90,8 @@ typedef struct fd_sleep_private fd_sleep_t;
    mask) pair.  One pair per link in practice. */
 
 struct fd_sleep_wake {
-  ulong w;
+  uint  w;
+  uint  direct; /* peer id plus one, zero for the normal doorbell */
   ulong mask;
 };
 
@@ -175,6 +177,20 @@ fd_sleep_park_wait( ulong * word,
 void
 fd_sleep_wake_one( ulong * word,
                    int     cause );
+
+/* Direct handoffs only use single-consumer futex links. */
+static inline void
+fd_sleep_wake_publish( fd_sleep_t *            sleep,
+                       fd_sleep_wake_t const * wake,
+                       ulong                   wake_cnt ) {
+  if( wake_cnt==1UL && wake->direct && FD_VOLATILE_CONST( sleep->direct_replay ) ) {
+    if( !(FD_VOLATILE_CONST( sleep->parked_bits[ wake->w ] ) & wake->mask) ) return;
+    if(   FD_VOLATILE_CONST( sleep->credit_bits[ wake->w ] ) & wake->mask  ) return;
+    fd_sleep_wake_one( &sleep->tile[ wake->direct-1U ].word, FD_SLEEP_UNPARK_RING );
+    return;
+  }
+  fd_sleep_wake_check( sleep, wake, wake_cnt );
+}
 
 /* fd_sleep_wake_eventfd is fd_sleep_wake_one for a tile parked in
    fd_sleep_park_wait_epoll. */
