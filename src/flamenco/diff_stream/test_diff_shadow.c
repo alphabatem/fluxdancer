@@ -106,13 +106,23 @@ check_feed( void ) {
   FD_TEST( b[492]==FD_SHADOW_ROOT && FD_LOAD( ulong, b+520 )==123UL );
 }
 
+static void
+check_demo_overrun( void ) {
+  FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 256L )==sizeof(capacity) );
+  fd_diff_shadow_slot( 55UL );
+  FD_TEST( read_word( 64UL )==1UL && read_word( 256UL )==capacity );
+  FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 264L )==sizeof(capacity) );
+  fd_diff_shadow_slot( 56UL );
+  FD_TEST( read_word( 256UL )==capacity+120UL && fd_diff_capture );
+}
+
 int
 main( int argc, char ** argv ) {
   fd_svm_mini_limits_t limits[1];
   fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, fd_svm_mini_limits_default( limits ) );
   FD_TEST( argc==3 );
   journal=argv[1]; intra=atoi(argv[2]);
-  fd=open( journal, O_RDONLY );
+  fd=open( journal, O_RDWR );
   FD_TEST( fd>=0 && !fd_diff_shadow_join( journal, 0UL, 2UL ) );
   capacity=read_word( 16UL );
   fd_svm_mini_params_t params[1];
@@ -142,6 +152,7 @@ main( int argc, char ** argv ) {
   fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
   FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
   if( fd_diff_shadow_feed() ) check_feed();
+  if( read_word( 56UL )==1UL ) check_demo_overrun();
   FD_TEST( !read_word( 40UL ) );
   close( fd );
   fd_diff_capture=NULL;

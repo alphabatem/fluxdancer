@@ -14,8 +14,8 @@
 
 struct cursor { ulong head, tail, joined, pad; };
 struct journal {
-  ulong magic, lanes, capacity, intra, sequence, fault, feed;
-  uchar pad[200];
+  ulong magic, lanes, capacity, intra, sequence, fault, feed, demo, dropped;
+  uchar pad[184];
   struct cursor lane[64];
 };
 struct record {
@@ -61,6 +61,11 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
   ulong offset = head & (s->capacity-1);
   ulong pad = offset+aligned>s->capacity ? s->capacity-offset : 0UL;
   if( FD_UNLIKELY( head-tail+pad+aligned>s->capacity ) ) {
+    /* A disconnected demo can skip records. Never overwrite a borrowed record. */
+    if( s->j->demo==1UL ) {
+      FD_ATOMIC_FETCH_AND_ADD( &s->j->dropped, 1UL );
+      return;
+    }
     FD_ATOMIC_CAS( &s->j->fault, 0UL, r->sequence );
     fd_diff_capture = NULL;
     return;
