@@ -341,6 +341,18 @@ fd_blake3_append( fd_blake3_t * sha,
                   void const *  data,
                   ulong         sz );
 
+/* Caller owns a zero-initialized array of sz / FD_BLAKE3_PRIVATE_BUF_MAX
+   entries. Only identical full leaf batches at the same position can hit. */
+struct fd_blake3_leaf_batch {
+  ulong next;
+  uchar data[ FD_BLAKE3_PRIVATE_BUF_MAX ];
+  uchar cv[ FD_BLAKE3_PARA_MAX*FD_BLAKE3_OUTCHAIN_SZ ];
+};
+typedef struct fd_blake3_leaf_batch fd_blake3_leaf_batch_t;
+
+fd_blake3_t *
+fd_blake3_append_cached( fd_blake3_t * sha, void const * data, ulong sz, fd_blake3_leaf_batch_t * cache );
+
 /* fd_blake3_fini finishes a a blake3 calculation.  sha and hash are
    assumed to be valid (i.e. sha is a local join to a blake3 calculation
    state that has an in-progress calculation with no other concurrent

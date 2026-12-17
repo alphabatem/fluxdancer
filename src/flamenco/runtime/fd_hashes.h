@@ -28,7 +28,7 @@ FD_PROTOTYPES_BEGIN
 /* First 32 bytes of a live account's LtHash XOF. */
 void
 fd_hashes_account_digest( uchar const pubkey[32], uchar const owner[32], ulong lamports, int executable,
-                          uchar const * data, ulong data_len, uchar digest[32] );
+                          uchar const * data, ulong data_len, uchar digest[32], fd_blake3_leaf_batch_t * cache );
 
 /* fd_hashes_account_lthash_simple computes an account's lthash.
 

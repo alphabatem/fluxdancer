@@ -35,6 +35,7 @@ struct shadow {
   fd_acc_t const * account;
   fd_diff_update_t runs[1024];
   struct fd_diff_capture cap;
+  fd_blake3_leaf_batch_t leaves[ (8UL<<20)/FD_BLAKE3_PRIVATE_BUF_MAX ];
 };
 static __thread struct shadow * self;
 
@@ -77,8 +78,12 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
   dst += sizeof(*r);
   if( hashed ) {
     fd_acc_t const * a = s->account;
+    /* Give each size class a disjoint range [n,2n) of leaf batches. */
+    ulong len = a->prior_data_len;
+    fd_blake3_leaf_batch_t * cache = NULL;
+    if( len>=(128UL<<10) && len<=(4UL<<20) ) cache = s->leaves + fd_ulong_pow2_up( len )/FD_BLAKE3_PRIVATE_BUF_MAX;
     fd_hashes_account_digest( r->key, a->prior_owner, a->prior_lamports, a->prior_executable,
-                              a->prior_data, a->prior_data_len, dst );
+                              a->prior_data, len, dst, cache );
     dst += 32UL;
   }
   if( body && (r->kind==FD_DIFF_FULL || r->kind==FD_SHADOW_TXN || r->kind==FD_SHADOW_BLOCK) ) memcpy( dst, w->full, body );

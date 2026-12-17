@@ -10,12 +10,13 @@ account_lthash_init( fd_blake3_t * b3,
                      ulong         lamports,
                      int           executable,
                      uchar const * data,
-                     ulong         data_len ) {
+                     ulong         data_len,
+                     fd_blake3_leaf_batch_t * cache ) {
   uchar executable_flag = !!executable;
 
   fd_blake3_init( b3 );
   fd_blake3_append( b3, &lamports, sizeof( ulong ) );
-  fd_blake3_append( b3, data, data_len );
+  fd_blake3_append_cached( b3, data, data_len, cache );
   fd_blake3_append( b3, &executable_flag, sizeof( uchar ) );
   fd_blake3_append( b3, owner, FD_HASH_FOOTPRINT );
   fd_blake3_append( b3, pubkey, FD_HASH_FOOTPRINT );
@@ -24,9 +25,9 @@ account_lthash_init( fd_blake3_t * b3,
 
 void
 fd_hashes_account_digest( uchar const pubkey[32], uchar const owner[32], ulong lamports, int executable,
-                          uchar const * data, ulong data_len, uchar digest[32] ) {
+                          uchar const * data, ulong data_len, uchar digest[32], fd_blake3_leaf_batch_t * cache ) {
   fd_blake3_t b3[1];
-  fd_blake3_fini( account_lthash_init( b3, pubkey, owner, lamports, executable, data, data_len ), digest );
+  fd_blake3_fini( account_lthash_init( b3, pubkey, owner, lamports, executable, data, data_len, cache ), digest );
 }
 
 void
@@ -43,7 +44,7 @@ fd_hashes_account_lthash_simple( uchar const         pubkey[ static FD_HASH_FOOT
   }
 
   fd_blake3_t b3[1];
-  fd_blake3_fini_2048( account_lthash_init( b3, pubkey, owner, lamports, executable, data, data_len ), lthash_out->bytes );
+  fd_blake3_fini_2048( account_lthash_init( b3, pubkey, owner, lamports, executable, data, data_len, NULL ), lthash_out->bytes );
 }
 
 void
@@ -66,7 +67,7 @@ fd_hashes_account_lthash_xn( ulong                 n,
       continue;
     }
 
-    sha [ m ] = account_lthash_init( b3+m, pubkey[ i ], owner[ i ], lamports[ i ], executable[ i ], data[ i ], data_len[ i ] );
+    sha [ m ] = account_lthash_init( b3+m, pubkey[ i ], owner[ i ], lamports[ i ], executable[ i ], data[ i ], data_len[ i ], NULL );
     hash[ m ] = lthash_out[ i ]->bytes;
     m++;
   }
