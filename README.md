@@ -141,6 +141,9 @@ replay, journal capture and transaction encoding.
 
 ## Benchmark compute-heavy replay
 
+The SVM test harness uses file descriptor 123457. If `ulimit -Sn` is
+123457 or lower, run `ulimit -Sn 131072` before the benchmark.
+
 ```sh
 make -j4 MACHINE=native BUILDDIR=peak bench_diff_peak
 for calls in 2650 3000 3500 3540; do
