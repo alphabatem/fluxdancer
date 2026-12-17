@@ -1712,6 +1712,34 @@ loc_promote( fd_accdb_t *                 accdb,
 
 #define LOC_RA_BATCH_MAX (FD_ACCDB_MAX_ACQUIRE_CNT>FD_ACCDB_SNAPSHOT_WRITE_BATCH_MAX ? FD_ACCDB_MAX_ACQUIRE_CNT : FD_ACCDB_SNAPSHOT_WRITE_BATCH_MAX)
 
+static inline void
+loc_readahead_key( fd_accdb_t * accdb, fd_accdb_loc_key_t key, ulong ra_sz ) {
+  fd_accdb_loc_iter_t it[1];
+  for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key, it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
+    ulong w = FD_VOLATILE_CONST( *s );
+    if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
+    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
+    FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
+  }
+}
+
+void
+fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
+  if( !loc_on( accdb ) ) return;
+  ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
+  /* R can outlive its data.  Skip hot heads and obvious hash collisions. */
+  ulong ra_sz = sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA;
+  uint a = FD_VOLATILE_CONST( accdb->acc_map[ idx ] );
+  if( a!=UINT_MAX ) {
+    fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
+    uint es = FD_VOLATILE_CONST( m->executable_size );
+    if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
+    if( FD_VOLATILE_CONST( m->key.pubkey[0] )!=pubkey[0] ) return;
+    ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
+  }
+  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), ra_sz );
+}
+
 static void
 loc_readahead_batch( fd_accdb_t *          accdb,
                      ulong                 cnt,
@@ -1728,15 +1756,7 @@ loc_readahead_batch( fd_accdb_t *          accdb,
     miss_cnt++;
   }
   if( FD_LIKELY( miss_cnt<2UL ) ) return;
-  for( ulong k=0UL; k<miss_cnt; k++ ) {
-    fd_accdb_loc_iter_t it[1];
-    for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key[ k ], it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
-      ulong w = FD_VOLATILE_CONST( *s );
-      if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
-      readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
-      FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
-    }
-  }
+  for( ulong k=0UL; k<miss_cnt; k++ ) loc_readahead_key( accdb, key[k], ra_sz );
 }
 
 /* loc_acquire resolves an R miss in acquire: promote pubkey's L record
@@ -3294,6 +3314,14 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
 
   // PHASE 5.
   //   Read cold accounts from disk.
+
+  /* Overlap later payloads with the first read, including hits in R. */
+  if( FD_UNLIKELY( cold_cnt>1UL && loc_on( accdb ) ) ) {
+    for( ulong k=1UL; k<cold_cnt; k++ ) {
+      fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ cold[ k ] ] ];
+      if( m->lamports ) readahead( accdb->fd, (long)fd_accdb_acc_offset( m ), rec_sz( m->executable_size ) );
+    }
+  }
 
   for( ulong k=0UL; k<cold_cnt; k++ ) {
     ulong                   i = cold[ k ];

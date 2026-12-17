@@ -4599,6 +4599,7 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
     for( ulong iter = fd_rdisp_neww_iter_init( neww ); !fd_rdisp_neww_iter_done( iter ); iter=fd_rdisp_neww_iter_next( neww, iter ) ) {
       fd_acct_addr_t const * acct = get_acct( txn, imms, alts, (ushort)iter );
       FD_TEST( acct );
+      if( !sched->bypass_alut_resolution && alut_ctx->accdb ) fd_accdb_readahead( alut_ctx->accdb, acct->b );
       lthash_entry_new_write_observed( sched, block, acct, FD_SCHED_LTHASH_REF( block->txn_parsed_cnt, iter ) );
     }
   }

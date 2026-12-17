@@ -368,6 +368,10 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
                   int *                 writable,
                   fd_acc_t *            out_accs );
 
+/* Best-effort disk hint.  Acquire still resolves the visible version. */
+void
+fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
+
 void
 fd_accdb_acquire_a( fd_accdb_t *          accdb,
                     fd_accdb_fork_id_t    fork_id,

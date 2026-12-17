@@ -293,6 +293,14 @@ test_snapshot( void ) {
   fd_accdb_snapshot_load_end( accdb );
   FD_LOG_NOTICE(( "full load: acc_live %lu (R holds %lu)", g_shmem->acc_live, g_shmem->acc_max ));
   FD_TEST( !g_shmem->acc_live );   /* a full load writes L only */
+  uchar key[32]; key_of( 1UL, key );
+  ulong reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead( accdb, key );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
+  check_acct( accdb, root, 1UL, ver[1] );
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead( accdb, key );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
 
   /* Incremental: a fork with version 2 of every fifth account (R holds
      the new versions; their rooted versions stay in L). */
@@ -313,6 +321,14 @@ test_snapshot( void ) {
   ulong hints = fd_accdb_shmetrics( accdb )->loc_root_hint_hit - hint0;
   FD_LOG_NOTICE(( "incremental root: %lu slots from the load's hint", hints ));
   FD_TEST( hints>0UL );   /* every incremental key was found in L at load: no root-time L search */
+
+  key_of( 5UL, key );  /* incremental metadata in R, payload on disk */
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  ulong promoted = fd_accdb_shmetrics( accdb )->loc_promoted;
+  fd_accdb_readahead( accdb, key );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+  check_acct( accdb, inc, 5UL, ver[5] );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_promoted==promoted );
 
   for( ulong i=0UL; i<n; i++ ) {
     check_acct( accdb, inc, i, ver[ i ] );
