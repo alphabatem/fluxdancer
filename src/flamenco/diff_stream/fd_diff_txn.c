@@ -19,7 +19,7 @@ struct txn_view {
   fd_accdb_fork_id_t fork_id;
   fd_txn_out_t const * out;
   uchar mint[32], program[32];
-  int cached, decimals, has_token_program;
+  int cached, decimals, has_token_program, prefetched;
   uchar skip_token[MAX_TX_ACCOUNT_LOCKS];
 };
 
@@ -59,7 +59,10 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
   } else {
     if( v->cached && !memcmp( mint, v->mint, 32 ) && !memcmp( program, v->program, 32 ) ) return v->decimals;
     int src=fd_accdb_read_one_prefix( v->rt->accdb, v->fork_id, mint, &lamports, &exec, owner, bytes, sizeof(bytes), &len );
-    if( FD_UNLIKELY( !v->cached && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) prefetch_mints( v, mint, program );
+    if( FD_UNLIKELY( !v->prefetched && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) {
+      v->prefetched=1;
+      prefetch_mints( v, mint, program );
+    }
   }
   int decimals=-1;
   if( lamports && !memcmp( mint_owner, program, 32 ) &&
