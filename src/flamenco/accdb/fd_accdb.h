@@ -384,6 +384,16 @@ fd_accdb_acquire_b( fd_accdb_t *          accdb,
                     uchar const * const * pubkeys,
                     fd_acc_t *            out_accs );
 
+/* Like fd_accdb_acquire.  The payload size hint only limits readahead. */
+void
+fd_accdb_acquire_with_hint( fd_accdb_t *          accdb,
+                            fd_accdb_fork_id_t    fork_id,
+                            ulong                 pubkeys_cnt,
+                            uchar const * const * pubkeys,
+                            int *                 writable,
+                            fd_acc_t *            out_accs,
+                            ulong                 data_sz_hint );
+
 /* fd_accdb_release releases previously acquired accounts back to the
    cache, and if any of the released writable accounts have their commit
    bit set, the cache will write the changes back to the database.  The

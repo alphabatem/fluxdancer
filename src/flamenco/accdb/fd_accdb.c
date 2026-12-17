@@ -3076,12 +3076,11 @@ static void
 fd_accdb_acquire_inner( fd_accdb_t *          accdb,
                         fd_accdb_fork_id_t    fork_id,
                         int                   reservation_type,
-                        ulong                 reserved_cnt,
+                        ulong                 ra_data,
                         ulong                 pubkeys_cnt,
                         uchar const * const * pubkeys,
                         int const *           writable,
                         fd_acc_t *            out_accs ) {
-  (void)reserved_cnt;  /* acquire_a remembered what it took for us */
   accdb->metrics->acquire_calls++;
 
   ulong max_acquire_cnt = accdb->shmem->bundle_enabled ? FD_ACCDB_MAX_ACQUIRE_CNT : FD_ACCDB_MAX_TX_ACCOUNT_LOCKS;
@@ -3142,7 +3141,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   }
 
   if( FD_UNLIKELY( loc_on( accdb ) ) ) {
-    loc_readahead_batch( accdb, pubkeys_cnt, pubkeys, acc, sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA );
+    loc_readahead_batch( accdb, pubkeys_cnt, pubkeys, acc, sizeof(fd_accdb_disk_meta_t)+ra_data );
     for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
       if( FD_LIKELY( acc[ i ]!=UINT_MAX ) ) continue;
       uint a;
@@ -3405,9 +3404,20 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
                   uchar const * const * pubkeys,
                   int *                 writable,
                   fd_acc_t *            out_accs ) {
+  fd_accdb_acquire_with_hint( accdb, fork_id, pubkeys_cnt, pubkeys, writable, out_accs, FD_ACCDB_LOC_RA_DATA );
+}
+
+void
+fd_accdb_acquire_with_hint( fd_accdb_t *          accdb,
+                            fd_accdb_fork_id_t    fork_id,
+                            ulong                 pubkeys_cnt,
+                            uchar const * const * pubkeys,
+                            int *                 writable,
+                            fd_acc_t *            out_accs,
+                            ulong                 data_sz_hint ) {
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_IDLE );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_OPEN;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_SIMPLE, 0UL, pubkeys_cnt, pubkeys, writable, out_accs );
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_SIMPLE, fd_ulong_min( data_sz_hint, FD_ACCDB_LOC_RA_DATA ), pubkeys_cnt, pubkeys, writable, out_accs );
 }
 
 void
@@ -3419,7 +3429,7 @@ fd_accdb_acquire_a( fd_accdb_t *             accdb,
                        fd_acc_t *            out_accs ) {
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_IDLE );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_PHASE_A;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_MAYBE_PROGRAMDATA, 0UL, pubkeys_cnt, pubkeys, writable, out_accs );
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_MAYBE_PROGRAMDATA, FD_ACCDB_LOC_RA_DATA, pubkeys_cnt, pubkeys, writable, out_accs );
 }
 
 void
@@ -3429,10 +3439,11 @@ fd_accdb_acquire_b( fd_accdb_t *          accdb,
                     ulong                 pubkeys_cnt,
                     uchar const * const * pubkeys,
                     fd_acc_t *            out_accs ) {
+  (void)reserved_cnt;  /* acquire_a remembered what it took for us */
   static int const readonly[ FD_ACCDB_MAX_ACQUIRE_CNT ] = {0};
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_PHASE_A );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_OPEN;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_ALREADY_RESERVED, reserved_cnt, pubkeys_cnt, pubkeys, readonly, out_accs );
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_ALREADY_RESERVED, FD_ACCDB_LOC_RA_DATA, pubkeys_cnt, pubkeys, readonly, out_accs );
 }
 
 /* commit_dst picks a commit's line: a line of class c, retried until

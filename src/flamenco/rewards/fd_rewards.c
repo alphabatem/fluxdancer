@@ -1302,7 +1302,7 @@ distribute_epoch_reward_to_stake_acc( fd_bank_t *         bank,
 }
 
 /* Accdb batch size for updating stake accounts */
-#define STAKE_REWARD_ACC_BATCH_SZ (32UL)
+#define STAKE_REWARD_ACC_BATCH_SZ (MAX_TX_ACCOUNT_LOCKS)
 
 /* Process reward credits for a partition of rewards.  Store the rewards
    to AccountsDB and update total capitalization
@@ -1330,8 +1330,6 @@ distribute_epoch_rewards_in_partition( fd_stake_rewards_t *      stake_rewards,
     fd_lthash_zero( sum_pre  );
     fd_lthash_zero( sum_post );
   }
-
-  /* Acquire and process stake accounts in batches of 32 */
 
   fd_pubkey_t   pubkeys         [ STAKE_REWARD_ACC_BATCH_SZ ];
   uchar const * pubkey_ptrs     [ STAKE_REWARD_ACC_BATCH_SZ ];
@@ -1361,7 +1359,7 @@ distribute_epoch_rewards_in_partition( fd_stake_rewards_t *      stake_rewards,
                                  &block_rewards   [ batch_cnt ] );
     }
 
-    fd_accdb_acquire( accdb, bank->accdb_fork_id, batch_cnt, pubkey_ptrs, writable, accs );
+    fd_accdb_acquire_with_hint( accdb, bank->accdb_fork_id, batch_cnt, pubkey_ptrs, writable, accs, FD_STAKE_STATE_SZ );
 
     /* Calculate and flush stake account updates */
     for( ulong i=0UL; i<batch_cnt; i++ ) {

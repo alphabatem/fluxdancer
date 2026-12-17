@@ -172,7 +172,8 @@ test_churn( void ) {
       ulong i = ( i0 + k*613UL ) % n;
       key_of( i, pkb[ k ] ); pks[ k ] = pkb[ k ]; wr[ k ] = 0;
     }
-    fd_accdb_acquire( accdb, root, 32UL, pks, wr, acc );
+    if( i0 & 1UL ) fd_accdb_acquire_with_hint( accdb, root, 32UL, pks, wr, acc, 200UL );
+    else           fd_accdb_acquire( accdb, root, 32UL, pks, wr, acc );
     for( ulong k=0UL; k<32UL; k++ ) {
       ulong i = ( i0 + k*613UL ) % n;
       if( ver[ i ]==ULONG_MAX ) { FD_TEST( !acc[ k ].lamports ); continue; }
