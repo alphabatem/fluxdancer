@@ -75,14 +75,15 @@
     goto sigsyscall;                                                   \
   }
 
-  /* All handlers share one indirect jump (interp_dispatch).  This
-     concentrates the indirect target predictor's capacity on a single
-     branch.  The text limit check stays in each handler (not taken), so
-     reaching the dispatch costs one direct jump. */
+  /* Dispatch at each handler so the predictor can learn opcode pairs. */
+# define INTERP_DISPATCH                              \
+  instr = text[ pc ];                                 \
+  goto *version_interp_jump_table[ instr & 255UL ]
+
 # ifndef FD_VM_INTERP_EXE_TRACING_ENABLED
 # define INTERP_NEXT                                                                                                \
   if( FD_UNLIKELY( pc>=block_text_limit ) ) goto sigtext_or_sigcost; /* Note: untaken branches don't consume BTB */ \
-  goto interp_dispatch
+  INTERP_DISPATCH
 # else
 # define INTERP_NEXT goto interp_exec
 # endif
@@ -238,12 +239,9 @@ interp_exec:
 
 # ifdef FD_VM_INTERP_EXE_TRACING_ENABLED
   fd_vm_trace_event_exe( vm->trace, pc, vm->ic + ( pc - pc0 - ic_correction ), cu, reg, text + pc, text_cnt - pc, ic_correction, vm->frame_cnt );
-# else
-interp_dispatch:
 # endif
 
-  instr = text[ pc ];                                /* Guaranteed in-bounds */
-  goto *version_interp_jump_table[ instr & 255UL ];  /* Guaranteed in-bounds */
+  INTERP_DISPATCH;
 
   /* 0x00 - 0x0f ******************************************************/
 
@@ -623,6 +621,7 @@ interp_halt:
 # undef INTERP_INSTR_END
 # undef INTERP_INSTR_BEGIN
 # undef INTERP_NEXT
+# undef INTERP_DISPATCH
 # undef INTERP_SYSCALL_EXEC
 # undef INTERP_SYSCALL_EXEC_DUMP
 # undef LONG_SHR_WRAP
