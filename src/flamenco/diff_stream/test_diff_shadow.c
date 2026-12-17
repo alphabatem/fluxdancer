@@ -145,12 +145,20 @@ main( int argc, char ** argv ) {
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
   write_key( 0, intra ? -1 : 10, 60, intra ? FD_DIFF_FULL : FD_DIFF_PATCH );
-  uchar prior[4096] = {0}, data[4096] = {0};
+  static uchar prior[1UL<<19], data[1UL<<19];
   for( ulong i=0; i<157; i++ ) data[16*i] = 1;
   fd_acc_t sparse = { .lamports=1, .prior_lamports=1, .data=data, .data_len=sizeof(data), .prior_data=prior, .prior_data_len=sizeof(prior) };
-  ulong head = read_word( 256UL );
-  fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
-  FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
+  for( ulong i=0; i<3; i++ ) {
+    prior[65536] = data[65536] = (uchar)i;
+    ulong head = read_word( 256UL );
+    fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
+    FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
+    fd_lthash_value_t hash;
+    uchar digest[32];
+    fd_hashes_account_lthash_simple( key, sparse.prior_owner, 1UL, 0, prior, sizeof(prior), &hash );
+    FD_TEST( pread( fd, digest, 32UL, (off_t)(4096UL+head+120UL) )==32L );
+    FD_TEST( !memcmp( digest, hash.bytes, 32UL ) );
+  }
   if( fd_diff_shadow_feed() ) check_feed();
   if( read_word( 56UL )==1UL ) check_demo_overrun();
   FD_TEST( !read_word( 40UL ) );
