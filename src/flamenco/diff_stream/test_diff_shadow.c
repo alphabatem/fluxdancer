@@ -173,6 +173,7 @@ main( int argc, char ** argv ) {
   branch( bank.accdb_fork_id, 100004, 4 );
   pthread_t thread;
   FD_TEST( !pthread_create( &thread, NULL, other_lane, NULL ) && !pthread_join( thread, NULL ) );
+  check_sparse_commit();
   branch( common, 100004, 1 );
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
@@ -183,7 +184,6 @@ main( int argc, char ** argv ) {
   ulong head = read_word( 256UL );
   fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
   FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
-  check_sparse_commit();
   if( fd_diff_shadow_feed() ) check_feed();
   if( read_word( 56UL )==1UL ) check_demo_overrun();
   FD_TEST( !read_word( 40UL ) );
