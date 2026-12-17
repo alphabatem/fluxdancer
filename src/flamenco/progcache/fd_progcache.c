@@ -92,6 +92,8 @@ fd_progcache_setup_slots( ulong   txn_max,
     14U,   /* class 4:   4 MiB */
     10U,   /* class 5:  ~10 MiB */
   };
+  /* Small caches spend most reload time on the two largest classes. */
+  static const uint compact_pct[ FD_PROGCACHE_CACHE_CLASS_CNT ] = { 6U, 20U, 16U, 17U, 23U, 18U };
 
   ulong min_sz = fd_progcache_shmem_min_sz( txn_max );
   if( FD_UNLIKELY( progcache_sz<min_sz ) ) return 0UL;
@@ -104,8 +106,11 @@ fd_progcache_setup_slots( ulong   txn_max,
   /* Distribute the surplus by percentage, rounding down. */
   ulong surplus  = progcache_sz - min_sz;
   ulong leftover = surplus;
+  /* Phase out the extra share gradually, restoring the usual split at 768 MiB. */
+  ulong compact  = fd_ulong_min( surplus, fd_ulong_sat_sub( 768UL<<20, progcache_sz ) );
   for( ulong c=1UL; c<FD_PROGCACHE_CACHE_CLASS_CNT; c++ ) {
-    ulong want = ((surplus/100UL)*(ulong)pct[ c ]) / fd_progcache_slot_cost( c );
+    ulong bytes = (compact/100UL)*compact_pct[ c ] + ((surplus-compact)/100UL)*pct[ c ];
+    ulong want = bytes / fd_progcache_slot_cost( c );
     slot_cnt[ c ] += want;
     leftover      -= want*fd_progcache_slot_cost( c );
   }
