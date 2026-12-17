@@ -87,7 +87,7 @@ fd_stem_publish( fd_stem_context_t * stem,
     *stem->min_cr_avail        = fd_ulong_min( stem->cr_avail[ out_idx ], *stem->min_cr_avail );
   }
   *seqp = fd_seq_inc( seq, 1UL );
-  if( FD_UNLIKELY( stem->sleep ) ) fd_sleep_wake_check( stem->sleep, stem->wake+stem->wake_off[ out_idx ], (ulong)(stem->wake_off[ out_idx+1UL ]-stem->wake_off[ out_idx ]) );
+  if( FD_UNLIKELY( stem->sleep ) ) fd_sleep_wake_publish( stem->sleep, stem->wake+stem->wake_off[ out_idx ], (ulong)(stem->wake_off[ out_idx+1UL ]-stem->wake_off[ out_idx ]) );
   return seq;
 }
 

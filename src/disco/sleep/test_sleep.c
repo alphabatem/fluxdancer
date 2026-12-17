@@ -111,6 +111,28 @@ main( int     argc,
   FD_TEST( table[ 0 ].w==0UL && table[ 0 ].mask==(1UL<<2) );
   FD_TEST( table[ 1 ].w==1UL && table[ 1 ].mask==(1UL<<1) );
 
+  /* Direct replay wakes require a single parked futex peer and available credits. */
+  strcpy( topo->links[ 8 ].name, "replay_execrp" );
+  FD_TEST( fd_sleep_wake_table( table, topo, 8UL )==1UL && table->direct );
+  sleep_obj->parked_bits[0] = 4UL;
+  sleep_obj->tile[2].word = 0UL;
+  fd_sleep_wake_publish( sleep_obj, table, 1UL );
+  FD_TEST( sleep_obj->doorbell[0]==4UL && !sleep_obj->tile[2].word );
+  sleep_obj->doorbell[0] = 0UL;
+  sleep_obj->direct_replay = 1UL;
+  sleep_obj->credit_bits[0] = 4UL;
+  fd_sleep_wake_publish( sleep_obj, table, 1UL );
+  FD_TEST( !sleep_obj->doorbell[0] && !sleep_obj->tile[2].word );
+  sleep_obj->credit_bits[0] = 0UL;
+  fd_sleep_wake_publish( sleep_obj, table, 1UL );
+  FD_TEST( !sleep_obj->doorbell[0] && sleep_obj->tile[2].word==FD_SLEEP_WORD( FD_SLEEP_UNPARK_RING ) );
+  sleep_obj->parked_bits[0] = 0UL;
+  sleep_obj->direct_replay = 0UL;
+  strcpy( topo->links[ 8 ].name, "execrp_replay" );
+  FD_TEST( fd_sleep_wake_table( table, topo, 8UL )==1UL && table->direct );
+  topo->tiles[2].sleep_eventfd = 1;
+  FD_TEST( fd_sleep_wake_table( table, topo, 8UL )==1UL && !table->direct );
+
   /* deadline: no waker, absolute timeout honored.  Ten 2ms parks in a
      row: a preemption inside one park can shorten that park, but not
      eat half of the total. */

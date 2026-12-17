@@ -33,8 +33,7 @@ fd_keyguard_client_new( void *           shmem,
 
   client->sleep           = sign_tile_id!=ULONG_MAX ? sleep : NULL;
   client->request_link_id = request_link_id;
-  client->wake.w          = sign_tile_id>>6;
-  client->wake.mask       = 1UL<<(sign_tile_id&63UL);
+  client->wake            = (fd_sleep_wake_t){ .w=(uint)(sign_tile_id>>6), .mask=1UL<<(sign_tile_id&63UL) };
 
   client->request        = request_mcache;
   client->request_depth  = fd_mcache_depth( request_mcache );

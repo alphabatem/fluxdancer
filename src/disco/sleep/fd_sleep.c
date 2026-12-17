@@ -61,8 +61,12 @@ fd_sleep_wake_table( fd_sleep_wake_t *      wake,
 
   ulong cnt = 0UL;
   for( ulong w=0UL; w<FD_SLEEP_BITS_CNT; w++ ) {
-    if( FD_UNLIKELY( mask[ w ] ) ) wake[ cnt++ ] = (fd_sleep_wake_t){ .w=w, .mask=mask[ w ] };
+    if( FD_UNLIKELY( mask[ w ] ) ) wake[ cnt++ ] = (fd_sleep_wake_t){ .w=(uint)w, .mask=mask[ w ] };
   }
+  if( cnt!=1UL || !fd_ulong_is_pow2( wake->mask ) ) return cnt;
+  ulong id = 64UL*wake->w + (ulong)fd_ulong_find_lsb( wake->mask );
+  char const * name = topo->links[ link_id ].name;
+  if( !topo->tiles[ id ].sleep_eventfd && (!strcmp( name, "replay_execrp" ) || !strcmp( name, "execrp_replay" )) ) wake->direct = (uint)id+1U;
   return cnt;
 }
 
