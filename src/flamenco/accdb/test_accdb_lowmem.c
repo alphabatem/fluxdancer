@@ -264,6 +264,7 @@ test_snapshot( void ) {
   int fd;
   ulong n = 30000UL;
   fd_accdb_t * accdb = setup( &fd, 2UL*n, 16384UL );
+  fd_accdb_set_compaction_interval( accdb, LONG_MAX );
   fd_accdb_fork_id_t root = fd_accdb_attach_child( accdb, SENTINEL );
 
   /* Full: every account at slot 100+i%7 with version 0, and a third of
@@ -350,11 +351,16 @@ test_snapshot( void ) {
     for( ulong r=0UL; r<64UL; r++ ) bg( accdb );
     inc = f;
   }
+  /* The backlog drains, leaving only the paced partition. */
+  fd_accdb_shmem_metrics_t const * sm = fd_accdb_shmetrics( accdb );
+  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+1UL );
+  fd_accdb_set_compaction_interval( accdb, 0L );
+  bg( accdb );
+  FD_TEST( sm->compactions_completed==sm->compactions_requested );
   for( ulong i=0UL; i<n; i++ ) {
     check_acct( accdb, inc, i, ver[ i ] );
     if( !(i&255UL) ) bg( accdb );
   }
-  fd_accdb_shmem_metrics_t const * sm = fd_accdb_shmetrics( accdb );
   fd_accdb_shmem_metrics_t const * m  = fd_accdb_shmetrics( accdb );
   FD_LOG_NOTICE(( "snapshot: relocated %lu compactions %lu promoted %lu evicted %lu",
                   sm->accounts_relocated, sm->compactions_completed, m->loc_promoted, m->loc_evicted ));

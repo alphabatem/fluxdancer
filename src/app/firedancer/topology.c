@@ -1876,6 +1876,7 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
 
     tile->accdb.accdb_obj_id = fd_pod_query_ulong( config->topo.props, "accdb", ULONG_MAX );
     tile->accdb.max_live_slots = config->firedancer.runtime.max_live_slots;
+    tile->accdb.compaction_interval_ms = config->development.accdb.compaction_interval_ms;
 
     tile->accdb.rpc_epoch_obj_id = fd_pod_query_ulong( config->topo.props, "accdb_epoch.rpc", ULONG_MAX );
 

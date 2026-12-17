@@ -700,6 +700,11 @@ void
 fd_accdb_background( fd_accdb_t * accdb,
                      int *        charge_busy );
 
+/* Minimum ticks between batches of an isolated compaction. Zero disables pacing. */
+void
+fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
+                                  long         ticks );
+
 /* fd_accdb_shmetrics returns a pointer to the shared metrics counters
    for the given accdb instance.  The returned pointer remains valid
    for the lifetime of the underlying shmem. */

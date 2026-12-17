@@ -27,7 +27,9 @@ static char const cfg_str_4[] =
   "[net.xdp]\n  xdp_zero_copy = \"something wrong\"";
 static char const cfg_str_5[] =
   "[development.genesis]\n"
-  "  max_file_size_mib = 33";
+  "  max_file_size_mib = 33\n"
+  "[development.accdb]\n"
+  "  compaction_interval_ms = 125";
 static char const cfg_str_vote_history[] =
   "[paths]\n"
   "  vote_history = \"/data/{name}/vote_history\"\n";
@@ -131,6 +133,7 @@ failover_is_valid( config_t *   config,
   FD_TEST( pid>=0 );
   if( FD_UNLIKELY( !pid ) ) {
     config->firedancer.development.genesis.max_file_size_mib = 4055UL;
+    config->firedancer.layout.enable_failover                = 1;
     config->firedancer.failover.enabled                      = enabled;
     config->firedancer.failover.boot_to_standby              = boot_to_standby;
     config->firedancer.failover.listen_port                  = listen_port;
@@ -343,6 +346,7 @@ main( int     argc,
   FD_TEST( fd_toml_parse( cfg_str_5, sizeof(cfg_str_5)-1, pod, scratch, sizeof(scratch), NULL ) == FD_TOML_SUCCESS );
   FD_TEST( fd_config_extract_pod( pod, config ) == config );
   FD_TEST( config->firedancer.development.genesis.max_file_size_mib == 33UL );
+  FD_TEST( config->development.accdb.compaction_interval_ms == 125U );
 
   /* Parse the vote history file options */
 

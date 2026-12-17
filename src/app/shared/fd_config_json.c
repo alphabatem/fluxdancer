@@ -12,7 +12,7 @@
    or knowingly skipped) before the constant is bumped.  String keys of
    the user's own file are separately forced through the classification
    lists below. */
-FD_STATIC_ASSERT( sizeof(fd_config_t)==24468736UL, update_fd_config_to_json_for_the_layout_change );
+FD_STATIC_ASSERT( sizeof(fd_config_t)==24468744UL, update_fd_config_to_json_for_the_layout_change );
 
 #define REDACTED "[redacted]"
 
@@ -558,6 +558,7 @@ fd_config_to_json( fd_config_t const * config,
     jw_obj_close( &w );
     jw_obj_open( &w, "accdb" );
       jw_ulong( &w, "partition_size_gib", config->development.accdb.partition_size_gib );
+      jw_ulong( &w, "compaction_interval_ms", config->development.accdb.compaction_interval_ms );
     jw_obj_close( &w );
     jw_obj_open( &w, "hugetlbfs" );
       jw_bool( &w, "min_size", config->development.hugetlbfs.min_size );

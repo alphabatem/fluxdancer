@@ -647,6 +647,7 @@ struct fd_topo_tile {
     struct {
       ulong accdb_obj_id;
       ulong max_live_slots;
+      uint  compaction_interval_ms;
 
       ulong rpc_epoch_obj_id;
       ulong resolv_epoch_obj_ids[ 16 ];

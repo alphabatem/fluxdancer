@@ -303,6 +303,7 @@ fd_config_extract_pod( uchar *       pod,
   CFG_POP      ( cstr,   development.udpecho.affinity                     );
 
   CFG_POP      ( ulong,  development.accdb.partition_size_gib             );
+  CFG_POP      ( uint,   development.accdb.compaction_interval_ms         );
 
   CFG_POP      ( bool,   development.hugetlbfs.min_size                   );
 

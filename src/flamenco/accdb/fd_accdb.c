@@ -148,6 +148,8 @@ struct __attribute__((aligned(FD_ACCDB_ALIGN))) fd_accdb_private {
   ulong   carry_off;
   ulong   carry_sz;
   ulong   carry_layer;
+  long    compaction_ticks;
+  long    compaction_interval;
 
   /* This join's index into the per-join shmem arrays (joiner_epochs,
      cache_ring, cache_hazard, join_cred), and the last time it woke the
@@ -403,6 +405,8 @@ fd_accdb_new( void *              ljoin,
   accdb->carry_off   = 0UL;
   accdb->carry_sz    = 0UL;
   accdb->carry_layer = 0UL;
+  accdb->compaction_ticks    = 0L;
+  accdb->compaction_interval = 0L;
 
   accdb->delta.chains = (uint *)             ( (uchar *)shmem + shmem->delta.chain_off );
   accdb->delta.pool   = (fd_accdb_delta_t *) ( (uchar *)shmem + shmem->delta.ele_off   );
@@ -2776,6 +2780,12 @@ loc_compact_move_cached( fd_accdb_t *                 accdb,
   }
 }
 
+void
+fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
+                                  long         ticks ) {
+  accdb->compaction_interval = ticks;
+}
+
 /* background_compact relocates batches of records from src_layer
    into the next colder tier (or the same tier for the deepest layer)
    and reclaims retired partitions.  Sets *charge_busy if work is done.
@@ -2839,7 +2849,11 @@ background_compact( fd_accdb_t * accdb,
      partition was enqueued for compaction have exited, ensuring any
      in-flight pwritev2 to this partition has completed before we start
      reading from it. */
-  if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch ) ) {
+  fd_accdb_shmem_metrics_t const * m = accdb->shmem->shmetrics;
+  int paced = accdb->compaction_interval && compact->compacting_now &&
+              fd_tickcount()-accdb->compaction_ticks<accdb->compaction_interval &&
+              FD_VOLATILE_CONST( m->compactions_requested )==m->compactions_completed+1UL;
+  if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch || paced ) ) {
     FD_COMPILER_MFENCE();
     FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
     return;
@@ -2847,6 +2861,7 @@ background_compact( fd_accdb_t * accdb,
 
   *charge_busy = 1;
 
+  if( accdb->compaction_interval ) accdb->compaction_ticks = fd_tickcount();
   if( FD_UNLIKELY( !compact->compacting_now ) ) {
     compact->compaction_start_wallclock    = fd_log_wallclock();
     compact->compaction_accounts_relocated = 0UL;
