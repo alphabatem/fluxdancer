@@ -2469,17 +2469,14 @@ test_update_reward_history_in_partition( fd_svm_mini_t * mini ) {
   fd_pubkey_t identity_key, vote_key, stake_key;
   mock_validator_keys( params->hash_seed, &identity_key, &vote_key, &stake_key );
 
-  fd_pubkey_t stake_key_b = {{ 0 }};
-  stake_key_b.ul[0] = stake_key.ul[0] + 1UL;
-  stake_key_b.ul[1] = stake_key.ul[1];
-  stake_key_b.ul[2] = stake_key.ul[2];
-  stake_key_b.ul[3] = stake_key.ul[3];
-
-  clone_stake_account( mini, root_idx, &stake_key, &stake_key_b );
-
-  ulong reward_a = 111UL;
-  ulong reward_b = 222UL;
-  ulong total_rewards = reward_a + reward_b;
+  /* One full batch and a single trailing reward. */
+  fd_pubkey_t keys[ MAX_TX_ACCOUNT_LOCKS+1UL ];
+  keys[0] = stake_key;
+  for( ulong i=1UL; i<=MAX_TX_ACCOUNT_LOCKS; i++ ) {
+    keys[i] = stake_key;
+    keys[i].ul[0] += i;
+    clone_stake_account( mini, root_idx, &stake_key, &keys[i] );
+  }
 
   fd_hash_t blockhash = {{ 0 }};
   memset( blockhash.hash, 0x33, sizeof(blockhash.hash) );
@@ -2491,8 +2488,11 @@ test_update_reward_history_in_partition( fd_svm_mini_t * mini ) {
   ulong starting_block_height = child_bank->f.block_height;
   ushort fork_idx = init_stake_rewards( child_bank, &blockhash, starting_block_height, 1U );
   fd_stake_rewards_t * stake_rewards = fd_bank_stake_rewards_modify( child_bank );
-  fd_stake_rewards_insert( stake_rewards, fork_idx, &stake_key, reward_a, 5UL, 0UL );
-  fd_stake_rewards_insert( stake_rewards, fork_idx, &stake_key_b, reward_b, 6UL, 0UL );
+  ulong total_rewards = 0UL;
+  for( ulong i=0UL; i<=MAX_TX_ACCOUNT_LOCKS; i++ ) {
+    fd_stake_rewards_insert( stake_rewards, fork_idx, &keys[i], i+1UL, i+5UL, 0UL );
+    total_rewards += i+1UL;
+  }
   fd_stake_rewards_fini( stake_rewards, fork_idx );
   init_epoch_rewards_sysvar( child_bank, mini, starting_block_height, 1U, total_rewards );
 
@@ -2503,6 +2503,7 @@ test_update_reward_history_in_partition( fd_svm_mini_t * mini ) {
   FD_TEST( fd_sysvar_epoch_rewards_read( mini->runtime->accdb, child_fk, er ) );
   FD_TEST( er->distributed_rewards == total_rewards );
   FD_TEST( child_bank->f.capitalization == cap_before + total_rewards );
+  FD_TEST( read_stake( mini, child_fk, &keys[MAX_TX_ACCOUNT_LOCKS] ).credits_observed==MAX_TX_ACCOUNT_LOCKS+5UL );
 
   FD_LOG_NOTICE(( "test_update_reward_history_in_partition: PASSED" ));
 }
@@ -3963,6 +3964,7 @@ main( int     argc,
       char ** argv ) {
   fd_svm_mini_limits_t limits[1];
   fd_svm_mini_limits_default( limits );
+  limits->max_accounts = 512UL;
   fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, limits );
 
   test_footer_uses_vote_stakes_rank( mini, 0 );
