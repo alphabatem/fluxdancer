@@ -25,7 +25,7 @@
 
 #define FD_LTHASH_ADDER_PARA_MAX 16
 
-#if FD_HAS_AVX512 || FD_HAS_AVX
+#if FD_HAS_AVX512_BASE || FD_HAS_AVX
 #define FD_LTHASH_ADDER_PARA_CNT (FD_BLAKE3_PARA_MAX)
 #else
 #define FD_LTHASH_ADDER_PARA_CNT (1)
@@ -87,7 +87,7 @@ fd_lthash_adder_push( fd_lthash_adder_t * adder,
   adder->batch_sz[ batch_idx ] = (uint)input_sz;
 
   if( batch_idx+1>=FD_LTHASH_ADDER_PARA_CNT ) {
-# if FD_HAS_AVX512
+# if FD_HAS_AVX512_BASE
     fd_blake3_lthash_batch16( (void const **)fd_type_pun_const( adder->batch_ptrs ), adder->batch_sz, value->words );
 # elif FD_HAS_AVX
     fd_blake3_lthash_batch8 ( (void const **)fd_type_pun_const( adder->batch_ptrs ), adder->batch_sz, value->words );
@@ -171,7 +171,7 @@ fd_lthash_adder_push_solana_account(
   adder->batch_sz[ batch_idx ] = (uint)( p-slot );
 
   if( batch_idx+1>=FD_LTHASH_ADDER_PARA_CNT ) {
-# if FD_HAS_AVX512
+# if FD_HAS_AVX512_BASE
     fd_blake3_lthash_batch16( (void const **)fd_type_pun_const( adder->batch_ptrs ), adder->batch_sz, value->words );
 # elif FD_HAS_AVX
     fd_blake3_lthash_batch8 ( (void const **)fd_type_pun_const( adder->batch_ptrs ), adder->batch_sz, value->words );

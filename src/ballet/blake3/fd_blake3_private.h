@@ -191,7 +191,7 @@ fd_blake3_avx_compress8_fast( uchar const * restrict batch_data,  /* align==32 l
 
 #endif /* FD_HAS_AVX */
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 
 /* fd_blake3_avx512_compress16{,fast} are analogous to the avx APIs
    above.  The only difference is larger alignment assumptions and that
@@ -228,7 +228,7 @@ fd_blake3_avx512_xof16( uchar const * restrict root_msg,  /* len==64 */
                         uint                   flags,
                         uchar       * restrict out );     /* len==16*64 */
 
-#endif /* FD_HAS_AVX512 */
+#endif /* FD_HAS_AVX512_BASE */
 
 FD_PROTOTYPES_END
 

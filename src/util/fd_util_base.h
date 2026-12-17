@@ -151,6 +151,11 @@
 #define FD_HAS_AVX512 0
 #endif
 
+/* F, BW, DQ and VL suffice for BLAKE3 on hosts without IFMA. */
+#ifndef FD_HAS_AVX512_BASE
+#define FD_HAS_AVX512_BASE FD_HAS_AVX512
+#endif
+
 /* FD_HAS_SHANI indicates that the target supports Intel SHA extensions
    which accelerate SHA-1 and SHA-256 computation.  This extension is
    also called SHA-NI or SHA_NI (Secure Hash Algorithm New

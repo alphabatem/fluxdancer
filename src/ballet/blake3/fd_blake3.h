@@ -168,7 +168,7 @@
    buffered per hash state.  Used for parallel processing.
    (1<<FD_BLAKE3_COL_LG_CNT) == FD_BLAKE3_COL_CNT */
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 #define FD_BLAKE3_COL_LG_CNT ( 5UL)
 #define FD_BLAKE3_COL_CNT    (32UL)
 #elif FD_HAS_SVE2
@@ -265,7 +265,7 @@ typedef union fd_blake3_buf fd_blake3_buf_t;
 
 /* Simple API *********************************************************/
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 #define FD_BLAKE3_PARA_LG_MAX (4UL)
 #elif FD_HAS_AVX
 #define FD_BLAKE3_PARA_LG_MAX (3UL)
@@ -411,7 +411,7 @@ fd_blake3_lthash_batch8(
 
 #endif
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 
 void
 fd_blake3_lthash_batch16(

@@ -5,7 +5,7 @@ TEST_BLAKE3_OBJS:=test_blake3
 ifdef FD_HAS_SSE
 $(call add-objs,fd_blake3_sse41,fd_ballet)
 endif
-ifdef FD_HAS_AVX512
+ifneq ($(or $(FD_HAS_AVX512),$(FD_HAS_AVX512_BASE)),)
 $(call add-objs,fd_blake3_avx512,fd_ballet)
 endif
 ifdef FD_HAS_AVX

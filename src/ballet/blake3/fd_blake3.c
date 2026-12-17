@@ -312,7 +312,7 @@ fd_blake3_batch_hash( fd_blake3_op_t const * ops,
     batch_ctr    [ j ] = ops[ j ].counter;
     batch_flags  [ j ] = ops[ j ].flags;
   }
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
   /* Both kernels mask off dead lanes, so a batch of at most 8 live ops
      does the same rounds either way; the 8 lane kernel finishes them
      in half the vector work (a full win on cores that split 512-bit
@@ -459,7 +459,7 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
         memcpy( op->out, leaf->cv, sizeof(leaf->cv) );
         break;
       }
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
       fd_blake3_avx512_compress16_fast( op->msg, op->out, op->counter, op->flags );
 #elif FD_HAS_AVX
       fd_blake3_avx_compress8_fast( op->msg, op->out, op->counter, op->flags );
@@ -766,7 +766,7 @@ fd_blake3_fini_xof_expand( fd_blake3_t * sha,
 
   /* Expand LtHash */
   for( ulong i=0UL; i<32UL; i+=FD_BLAKE3_PARA_MAX ) {
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
     fd_blake3_avx512_xof16( root_msg, root_cv_pre, ctr0+i, last_block_sz, last_block_flags, (uchar *)hash + i*64UL );
 #elif FD_HAS_AVX
     ulong  batch_data [ 8 ] __attribute__((aligned(32))); for( ulong j=0; j<8; j++ ) batch_data [ j ] = (ulong)root_msg;
@@ -851,7 +851,7 @@ fd_blake3_hash( void const * data,
     fd_blake3_op_t op[1];
     if( !fd_blake3_prepare_fast( s, tbl, op, FD_BLAKE3_PARA_MAX, FD_BLAKE3_PARA_MAX ) )
       break;
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
     fd_blake3_avx512_compress16_fast( op->msg, op->out, op->counter, op->flags );
 #elif FD_HAS_AVX
     fd_blake3_avx_compress8_fast( op->msg, op->out, op->counter, op->flags );
@@ -893,7 +893,7 @@ fd_blake3_lthash_batch8(
 
 #endif
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 
 void
 fd_blake3_lthash_batch16(
