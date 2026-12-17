@@ -26,7 +26,7 @@ select_payload( struct fd_diff_capture * cap, struct fd_diff_write * w, fd_acc_t
   w->batch.update_cnt = (ulong)n;
 }
 
-void
+uint
 fd_diff_capture_account( fd_bank_t const * bank, fd_accdb_t * db, uchar const key[32], fd_acc_t const * acc,
                          ulong txn_index, int is_block_write ) {
   struct fd_diff_capture * cap = fd_diff_capture;
@@ -48,7 +48,18 @@ fd_diff_capture_account( fd_bank_t const * bank, fd_accdb_t * db, uchar const ke
   w.base_version  = cap->base( cap->ctx, w.bank_seq, key, acc );
   w.write_version = FD_ATOMIC_FETCH_AND_ADD( cap->sequence, 1UL ) + 1UL;
   select_payload( cap, &w, acc );
+  uint clean = 0U;
+  if( FD_UNLIKELY( acc->data_len>=(128UL<<10) && acc->data_len<=32UL*FD_ACCDB_COPY_CHUNK &&
+                   acc->_overwrite && !cap->parent_data && acc->prior_data_len==acc->data_len &&
+                   (w.kind==FD_DIFF_PATCH || w.kind==FD_DIFF_META) ) ) {
+    clean = fd_uint_mask_lsb( (int)((acc->data_len+FD_ACCDB_COPY_CHUNK-1UL)/FD_ACCDB_COPY_CHUNK) );
+    for( ulong i=0; i<w.batch.update_cnt; i++ ) {
+      fd_diff_update_t const * run = w.batch.updates+i;
+      clean &= ~fd_uint_mask( (int)(run->offset/FD_ACCDB_COPY_CHUNK), (int)((run->offset+run->length-1U)/FD_ACCDB_COPY_CHUNK) );
+    }
+  }
   cap->emit( cap->ctx, &w );
+  return clean;
 }
 
 void
@@ -57,9 +68,10 @@ fd_diff_capture_txn( fd_bank_t const * bank, fd_accdb_t * db, fd_txn_out_t const
   for( ushort i=0; i<out->accounts.cnt; i++ ) {
     if( !out->accounts.is_writable[i] || !out->accounts.account_acquired[i] ) continue;
     if( out->err.txn_err ? (i!=0 && i!=out->accounts.nonce_idx_in_txn) : !out->accounts.touched[i] ) continue;
-    fd_acc_t const * acc = out->accounts.account[i];
+    fd_acc_t * acc = out->accounts.account[i];
     if( !acc->commit ) continue;
-    fd_diff_capture_account( bank, db, out->accounts.keys[i].uc, acc, txn_index, 0 );
+    uint clean = fd_diff_capture_account( bank, db, out->accounts.keys[i].uc, acc, txn_index, 0 );
+    acc->_clean_chunks = out->accounts.is_bundle ? 0U : clean;
     if( FD_UNLIKELY( !fd_diff_capture ) ) return;
   }
 }

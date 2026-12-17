@@ -8,6 +8,7 @@
    current state of any accounts as-of a given fork, and update them. */
 
 #define FD_ACCDB_ALIGN (128UL)
+#define FD_ACCDB_COPY_CHUNK (32768U)
 
 /* Well-known file descriptor numbers for the accounts database backing
    file.  Tiles inherit these from the parent process which dups the
@@ -29,6 +30,7 @@ struct fd_accdb_entry {
   uchar   prior_owner[ 32UL ];
   ulong   prior_lamports;
   int     prior_executable;
+  uint    _clean_chunks; /* Unchanged chunks on final in-place commit. */
   ulong   prior_data_len;
   uchar * prior_data;
 

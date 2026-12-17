@@ -3371,6 +3371,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     out->_cidx     = FD_ACCDB_ACC_CIDX_INVAL;
     out->_staging  = writable[ i ] ? staging[ i ] : FD_ACCDB_ACC_CIDX_INVAL;
     out->_overwrite = 0;
+    out->_clean_chunks = 0U;
     if( FD_UNLIKELY( writable[ i ] ) ) {
       out->_fork_id     = fork_id.val;
       out->_generation  = fork->shmem->generation;
@@ -3577,6 +3578,19 @@ commit_root_loc( fd_accdb_t *               accdb,
   loc_free_rec( accdb, free_off, free_sz );
 }
 
+static inline ulong
+copy_overwrite( uchar * dst, uchar const * src, ulong sz, uint clean ) {
+  if( FD_LIKELY( !clean ) ) { fd_memcpy( dst, src, sz ); return sz; }
+  ulong copied = 0UL;
+  for( ulong off=0UL; off<sz; off+=FD_ACCDB_COPY_CHUNK, clean>>=1 ) {
+    if( clean & 1U ) continue;
+    ulong len = fd_ulong_min( FD_ACCDB_COPY_CHUNK, sz-off );
+    fd_memcpy( dst+off, src+off, len );
+    copied += len;
+  }
+  return copied;
+}
+
 /* release_inner commits or discards one group of acquired accounts. */
 
 static void
@@ -3619,11 +3633,12 @@ release_inner( fd_accdb_t * accdb,
       uint                    og = a->_cidx;
       fd_accdb_cache_line_t * L  = line_at( accdb, og );
       uint                    D;
+      ulong                   copied = a->data_len;
       if( c!=FD_ACCDB_CACHE_CLASS_CNT-1UL && FD_ACCDB_ACC_CIDX_CLASS( og )==c && FD_VOLATILE_CONST( L->state )==FD_ACCDB_LINE_SHARED ) {
         D = og;
         line_seq_open( L );
         fd_memcpy( L->owner, a->owner, 32UL );
-        fd_memcpy( L+1UL, line_at( accdb, s )+1UL, a->data_len );
+        copied = copy_overwrite( (uchar *)( L+1UL ), (uchar const *)( line_at( accdb, s )+1UL ), a->data_len, a->_clean_chunks );
         line_seq_close( L );
         line_free( accdb, s );
       } else {
@@ -3645,7 +3660,7 @@ release_inner( fd_accdb_t * accdb,
         Ld->acc_idx = a->_acc;
         line_seq_close( Ld );
       }
-      accdb->metrics->bytes_copied += a->data_len;
+      accdb->metrics->bytes_copied += copied;
 
       /* Point the word at D, then mark it dirty */
       FD_COMPILER_MFENCE();  /* D's bytes before the word: readers that see it read them */

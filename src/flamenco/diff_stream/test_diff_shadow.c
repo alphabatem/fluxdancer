@@ -107,6 +107,38 @@ check_feed( void ) {
 }
 
 static void
+check_sparse_commit( void ) {
+  static uchar expected[ (1UL<<20)-3UL ];
+  static fd_txn_out_t out;
+  out.err.is_committable = 1;
+  out.accounts.cnt = 1;
+  out.accounts.is_writable[0] = out.accounts.account_acquired[0] = out.accounts.touched[0] = 1;
+  memcpy( out.accounts.keys[0].uc, key, 32 );
+  for( int i=0; i<=5; i++ ) {
+    fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
+    FD_TEST( !a._clean_chunks );
+    if( i ) FD_TEST( a.data_len==sizeof(expected)-(ulong)(i==5) && !memcmp( a.data, expected, a.data_len ) );
+    if( i==5 ) { fd_accdb_unwrite_one( db, &a ); break; }
+    a.lamports = 1;
+    a.commit = 1;
+    a.data_len = sizeof(expected) - (ulong)(i==4);
+    if( !i ) memset( a.data, 0, a.data_len );
+    if( i==1 ) {
+      memset( a.data+FD_ACCDB_COPY_CHUNK-1, 1, 2 );
+      a.data[a.data_len-1] = 2;
+    }
+    out.accounts.account[0] = &a;
+    out.accounts.is_bundle = i==3;
+    fd_diff_capture_txn( &bank, db, &out, (ulong)i );
+    uint clean = i==1 ? 0x7FFFFFFCU : i==2 ? UINT_MAX : 0U;
+    FD_TEST( a._clean_chunks==(intra ? clean : 0U) );
+    if( i==3 ) a.data[90000] = 3;
+    memcpy( expected, a.data, a.data_len );
+    fd_accdb_unwrite_one( db, &a );
+  }
+}
+
+static void
 check_demo_overrun( void ) {
   FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 256L )==sizeof(capacity) );
   fd_diff_shadow_slot( 55UL );
@@ -151,6 +183,7 @@ main( int argc, char ** argv ) {
   ulong head = read_word( 256UL );
   fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
   FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
+  check_sparse_commit();
   if( fd_diff_shadow_feed() ) check_feed();
   if( read_word( 56UL )==1UL ) check_demo_overrun();
   FD_TEST( !read_word( 40UL ) );
