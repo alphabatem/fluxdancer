@@ -642,6 +642,7 @@ struct fd_sched {
   uint                  bypass_poh_verify:1;      /* Test/fuzz: skip the PoH end_hash compare in maybe_mixin. */
   uint                  bypass_alut_resolution:1; /* Test/fuzz: skip ALUT resolution (no accdb). */
   uint                  cert_dispatch:1;          /* Set if footer certs can go out as tasks ahead of BLOCK_END.  Off when replay verifies them all at block end. */
+  uint                  lthash_speculate:1;
   ulong                 sigverify_group; /* Signature count a sigverify task collects, FD_ED25519_VERIFIER_GROUP in production */
   long                  txn_in_flight_last_tick;
   long                  next_ready_last_tick;
@@ -915,7 +916,7 @@ block_is_lane_tail( fd_sched_t * sched, fd_sched_block_t * block ) {
    does not bounce blocks in and out of the active state. */
 static inline int
 block_may_speculate( fd_sched_t * sched, fd_sched_block_t * block, ulong spec_free_min ) {
-  if( block->fec_eos || !block->add_owed_cnt ) return 0;
+  if( !sched->lthash_speculate || block->fec_eos || !block->add_owed_cnt ) return 0;
   if( sched->lthash_spec_free_cnt<spec_free_min ) return 0;
   /* No need to check for tail because we have one block per lane. */
   if( !block_is_lane_head( sched, block ) ) return 0;
@@ -2302,6 +2303,7 @@ fd_sched_new( void *     mem,
   sched->bypass_poh_verify      = 0;
   sched->bypass_alut_resolution = 0;
   sched->cert_dispatch          = 1;
+  sched->lthash_speculate       = 1;
   sched->sigverify_group        = FD_ED25519_VERIFIER_GROUP;
   sched->lthash_txn_writers_max = FD_SCHED_LTHASH_TXN_WRITERS_MAX;
   sched->lthash_oob_reserved    = 0UL;
@@ -3797,6 +3799,12 @@ void
 fd_sched_set_cert_dispatch( fd_sched_t * sched, int cert_dispatch ) {
   FD_TEST( sched->canary==FD_SCHED_MAGIC );
   sched->cert_dispatch = !!cert_dispatch;
+}
+
+void
+fd_sched_set_lthash_speculation( fd_sched_t * sched, int enabled ) {
+  FD_TEST( sched->canary==FD_SCHED_MAGIC );
+  sched->lthash_speculate = !!enabled;
 }
 
 void

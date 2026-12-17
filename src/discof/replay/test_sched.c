@@ -3014,9 +3014,10 @@ run_lthash_two_late_alt_case( void ) {
    last writer is out, so nothing is guessed until T1 completes, and
    then A's addition goes out. */
 static void
-run_lthash_speculate_case( int hold_writer ) {
+run_lthash_speculate_case( int hold_writer, int speculate ) {
   fd_sched_t * sched = new_sched( 4UL );
   fd_sched_set_bypass_poh_verify( sched, 1 );
+  if( !speculate ) fd_sched_set_lthash_speculation( sched, 0 );
 
   fd_pubkey_t acct[ 2 ];
   lthash_test_keys( acct, acct+1 );
@@ -3044,6 +3045,18 @@ run_lthash_speculate_case( int hold_writer ) {
     lthash_drive_task( sched, held, ctx );
   }
   lthash_drive( sched, ctx, 100UL );
+
+  if( !speculate ) {
+    FD_TEST( ctx->txn_exec_cnt==1UL && ctx->sub_cnt==1UL && !ctx->add_cnt && fd_sched_is_drained( sched ) );
+    ingest_lthash_fec( sched, 2UL, 1UL, TEST_ROOT_SLOT+1UL, TEST_ROOT_SLOT, encoded2, sz2, 0, 1 );
+    lthash_drive( sched, ctx, 100UL );
+    FD_TEST( ctx->txn_exec_cnt==2UL && ctx->block_end_cnt==1UL && ctx->add_cnt==1UL );
+    lthash_check_acct( ctx, 2UL, acct, 1UL, 1UL, 2UL );
+    fd_lthash_value_t delta[ 1 ]; lthash_expected_delta( delta, ctx, 2UL, acct, 1UL );
+    FD_TEST( fd_lthash_eq( ctx->delta, delta ) && fd_lthash_eq( ctx->handed, delta ) );
+    delete_sched( sched );
+    return;
+  }
 
   /* The guess was hashed before the block ran dry. */
   FD_TEST( ctx->txn_exec_cnt==1UL && ctx->sub_cnt==1UL && ctx->add_cnt==1UL && !ctx->block_end_cnt );
@@ -5516,8 +5529,9 @@ main( int     argc,
   run_lthash_block_start_writes_case( 1 );
   run_lthash_block_start_writes_case( 2 );
   run_lthash_block_start_writes_case( 3 );
-  run_lthash_speculate_case( 0 );
-  run_lthash_speculate_case( 1 );
+  run_lthash_speculate_case( 0, 1 );
+  run_lthash_speculate_case( 1, 1 );
+  run_lthash_speculate_case( 0, 0 );
   run_lthash_spec_ready_first_case();
   run_lthash_spec_blocked_conflicts_case();
   run_lthash_spec_result_dropped_case();
