@@ -139,6 +139,22 @@ cc -O3 -std=c11 "$src/fd_diff_stream.c" "$src/test_diff_stream.c" -o build/test_
 The [native test suite](src/flamenco/diff_stream/Local.mk) also covers
 replay, journal capture and transaction encoding.
 
+## Benchmark compute-heavy replay
+
+```sh
+make -j4 MACHINE=native BUILDDIR=peak bench_diff_peak
+for calls in 2650 3000 3500 3540; do
+  build/peak/unit-test/bench_diff_peak --calls "$calls"
+done
+```
+
+Each run verifies 600 signatures and executes one synthetic bank against warm
+accounts. The calls to the bundled sBPF program are spread across the bank.
+Each transaction also writes one byte to a buffer. These loads use about
+33–43M CU and emit 1,802 records to a temporary v3 journal. Compare thread
+CPU time across builds on the same core. The test excludes shred ingestion,
+parallel dispatch, disk reads, bank finalization and RabbitMQ.
+
 ## Upstream and license
 
 Fluxdancer builds on [Firedancer](https://docs.firedancer.io/).
