@@ -2852,7 +2852,7 @@ background_compact( fd_accdb_t * accdb,
   fd_accdb_shmem_metrics_t const * m = accdb->shmem->shmetrics;
   int paced = accdb->compaction_interval && compact->compacting_now &&
               fd_tickcount()-accdb->compaction_ticks<accdb->compaction_interval &&
-              FD_VOLATILE_CONST( m->compactions_requested )==m->compactions_completed+1UL;
+              FD_VOLATILE_CONST( m->compactions_requested )<=m->compactions_completed+2UL;
   if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch || paced ) ) {
     FD_COMPILER_MFENCE();
     FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
