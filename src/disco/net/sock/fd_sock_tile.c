@@ -724,7 +724,7 @@ after_credit( fd_sock_tile_t *    ctx,
     *charge_busy |= poll_rx( ctx, stem )!=0UL;
     return;
   }
-  if( ctx->tx_idle_cnt > 512 ) {
+  if( ctx->tx_idle_cnt > (stem->sleep && !ctx->batch_cnt ? 2UL*MAX_NET_INS : 512UL) ) {
     if( ctx->batch_cnt ) {
       flush_tx_batch( ctx );
     }
