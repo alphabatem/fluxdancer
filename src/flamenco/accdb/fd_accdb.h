@@ -733,6 +733,10 @@ void
 fd_accdb_background( fd_accdb_t * accdb,
                      int *        charge_busy );
 
+/* Defer paced compaction for two intervals while reward reads need the disk. */
+void
+fd_accdb_note_reward_partition( fd_accdb_t * accdb );
+
 /* Minimum ticks between batches with one or two compactions pending. Zero disables pacing. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,

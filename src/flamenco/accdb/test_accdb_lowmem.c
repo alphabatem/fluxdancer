@@ -262,6 +262,28 @@ snap_write( fd_accdb_t *       accdb,
 }
 
 static void
+test_reward_compaction( void ) {
+  int fd;
+  fd_accdb_t * accdb = setup( &fd, 60000UL, 16384UL );
+  fd_accdb_shmem_metrics_t * m = g_shmem->shmetrics;
+  m->compactions_requested = 2UL;
+  m->disk_allocated_bytes  = FD_ACCDB_COMPACTION_LAYER_CNT*g_shmem->partition_sz;
+  fd_accdb_note_reward_partition( accdb );
+  long t = g_shmem->reward_ticks;
+  FD_TEST( t && fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+199L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+200L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 0L, t, t ) );
+  m->compactions_requested++;
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
+  m->compactions_requested--;
+  m->disk_current_bytes++;
+  fd_accdb_note_reward_partition( accdb );
+  FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L ) );
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
+  teardown( accdb, fd );
+}
+
+static void
 test_snapshot( void ) {
   int fd;
   ulong n = 30000UL;
@@ -673,6 +695,7 @@ main( int     argc,
       char ** argv ) {
   fd_boot( &argc, &argv );
   test_churn();
+  test_reward_compaction();
   test_snapshot();
   test_snapshot_race();
   test_incr_race( 1 );

@@ -542,6 +542,7 @@ fd_accdb_reset( fd_accdb_t * accdb ) {
   shmem->shmetrics->in_compaction        = 0;
 
   shmem->snapshot_loading = 0;
+  shmem->reward_ticks     = 0L;
 
   FD_COMPILER_MFENCE();
 
@@ -2820,6 +2821,16 @@ fd_accdb_set_load_wait( fd_accdb_t *          accdb,
 }
 
 void
+fd_accdb_note_reward_partition( fd_accdb_t * accdb ) {
+  fd_accdb_shmem_t * shmem = accdb->shmem;
+  fd_accdb_shmem_metrics_t const * m = shmem->shmetrics;
+  /* Leave one backed partition per write head. */
+  ulong reserve = FD_ACCDB_COMPACTION_LAYER_CNT*shmem->partition_sz;
+  int spare = FD_VOLATILE_CONST( m->disk_allocated_bytes ) >= FD_VOLATILE_CONST( m->disk_current_bytes )+reserve;
+  FD_VOLATILE( shmem->reward_ticks ) = spare ? fd_tickcount() : 0L;
+}
+
+void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks ) {
   accdb->compaction_interval = ticks;
@@ -2888,10 +2899,9 @@ background_compact( fd_accdb_t * accdb,
      partition was enqueued for compaction have exited, ensuring any
      in-flight pwritev2 to this partition has completed before we start
      reading from it. */
-  fd_accdb_shmem_metrics_t const * m = accdb->shmem->shmetrics;
-  int paced = accdb->compaction_interval && compact->compacting_now &&
-              fd_tickcount()-accdb->compaction_ticks<accdb->compaction_interval &&
-              FD_VOLATILE_CONST( m->compactions_requested )<=m->compactions_completed+2UL;
+  long last = compact->compacting_now ? accdb->compaction_ticks : 0L;
+  int paced = accdb->compaction_interval &&
+              fd_accdb_compaction_paced( accdb->shmem, accdb->compaction_interval, last, fd_tickcount() );
   if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch || paced ) ) {
     FD_COMPILER_MFENCE();
     FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
