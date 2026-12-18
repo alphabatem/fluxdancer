@@ -951,6 +951,8 @@ FD_UNIT_TEST( cache_provision ) {
   ulong min_sz = fd_progcache_shmem_min_sz( txn_max );
   check_provision( txn_max, min_sz );
   ulong sc[ FD_PROGCACHE_CACHE_CLASS_CNT ];
+  FD_TEST( fd_progcache_setup_slots( txn_max, 512UL<<20, sc ) );
+  FD_TEST( sc[4]>=22UL && sc[5]>=6UL );
   FD_TEST( !fd_progcache_setup_slots( txn_max, min_sz-1UL, sc ) );
   FD_TEST(  fd_progcache_setup_slots( txn_max, min_sz,     sc ) );
   for( ulong c=0UL; c<FD_PROGCACHE_CACHE_CLASS_CNT; c++ ) {
