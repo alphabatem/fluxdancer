@@ -8,6 +8,7 @@
 
 static fd_bank_t bank;
 static fd_accdb_t * db;
+static fd_accdb_t * peer;
 static uchar const key[32] = { 0xBB };
 static char const * journal;
 static int fd, intra;
@@ -121,11 +122,12 @@ check_sparse_commit( ulong len, uint mask ) {
       uchar const * keys[2] = { missing, key };
       int writable[2] = { 1, 1 };
       fd_acc_t discard[2];
-      ulong copied = fd_accdb_metrics( db )->bytes_copied;
-      fd_accdb_acquire( db, bank.accdb_fork_id, 2UL, keys, writable, discard );
-      if( intra && len>(1UL<<20) ) FD_TEST( fd_accdb_metrics( db )->bytes_copied==copied );
+      ulong copied = fd_accdb_metrics( peer )->bytes_copied;
+      fd_accdb_acquire( peer, bank.accdb_fork_id, 2UL, keys, writable, discard );
+      if( intra && len>(1UL<<20) ) FD_TEST( fd_accdb_metrics( peer )->bytes_copied==copied );
+      FD_TEST( discard[1].data_len==len && !memcmp( discard[1].data, expected, len ) );
       discard[1].data[90000] ^= 1;
-      fd_accdb_release( db, 2UL, discard );
+      fd_accdb_release( peer, 2UL, discard );
     }
     fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
     FD_TEST( !a._clean_chunks );
@@ -165,7 +167,8 @@ check_demo_overrun( void ) {
 int
 main( int argc, char ** argv ) {
   fd_svm_mini_limits_t limits[1];
-  fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, fd_svm_mini_limits_default( limits ) );
+  fd_svm_mini_limits_default( limits )->accdb_joiner_cnt = 2;
+  fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, limits );
   FD_TEST( argc==3 );
   journal=argv[1]; intra=atoi(argv[2]);
   fd=open( journal, O_RDWR );
@@ -174,6 +177,9 @@ main( int argc, char ** argv ) {
   fd_svm_mini_params_t params[1];
   ulong root_idx=fd_svm_mini_reset( mini, fd_svm_mini_params_default( params ) );
   db=mini->runtime->accdb;
+  void * mem = aligned_alloc( fd_accdb_align(), fd_accdb_footprint( mini->accdb_max_live_slots, 0 ) );
+  peer = fd_accdb_join( fd_accdb_new( mem, fd_accdb_shmem_join( mini->accdb_shmem_mem ), mini->accdb_fd, 0UL, NULL, NULL, 0UL, 0 ) );
+  FD_TEST( peer );
   fd_accdb_fork_id_t root=fd_svm_mini_bank( mini, root_idx )->accdb_fork_id;
   branch( root, 1, 0 );
   write_key( 0, -1, 10, FD_DIFF_FULL );
@@ -204,6 +210,7 @@ main( int argc, char ** argv ) {
   FD_TEST( !read_word( 40UL ) );
   close( fd );
   fd_diff_capture=NULL;
+  free( mem );
   fd_svm_test_halt( mini );
   return 0;
 }
