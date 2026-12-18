@@ -447,15 +447,16 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
                          fd_blake3_buf_t * tbl,
                          uchar const *     data,
                          ulong             buf_cnt,
-                         fd_blake3_leaf_batch_t * cache ) {
+                         fd_blake3_leaf_cache_t * cache ) {
   s->input = data - (s->leaf_idx << FD_BLAKE3_CHUNK_LG_SZ); /* TODO HACKY!! */
   for( ulong i=0UL; i<buf_cnt; i++ ) {
     fd_blake3_op_t op[1];
     do {
       if( !fd_blake3_prepare_fast( s, tbl, op, FD_BLAKE3_PARA_MAX, FD_BLAKE3_PARA_MAX ) )
         return;
-      fd_blake3_leaf_batch_t * leaf = cache && !op->flags ? cache+i : NULL;
-      if( leaf && leaf->next==s->leaf_idx && !memcmp( leaf->data, op->msg, sizeof(leaf->data) ) ) {
+      fd_blake3_leaf_batch_t * leaf = cache && !op->flags ? cache->batches+i : NULL;
+      if( leaf && leaf->next==s->leaf_idx &&
+          (i<cache->prefix || buf_cnt-i<=cache->suffix || !memcmp( leaf->data, op->msg, sizeof(leaf->data) )) ) {
         memcpy( op->out, leaf->cv, sizeof(leaf->cv) );
         break;
       }
@@ -484,7 +485,7 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
                          fd_blake3_buf_t * tbl,
                          uchar const *     data,
                          ulong             buf_cnt,
-                         fd_blake3_leaf_batch_t * cache FD_PARAM_UNUSED ) {
+                         fd_blake3_leaf_cache_t * cache FD_PARAM_UNUSED ) {
   (void)buf_cnt;
   s->input = data - (s->leaf_idx << FD_BLAKE3_CHUNK_LG_SZ); /* TODO HACKY!! */
   fd_blake3_op_t op[1];
@@ -508,7 +509,7 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
 #endif
 
 fd_blake3_t *
-fd_blake3_append_cached( fd_blake3_t * sha, void const * _data, ulong sz, fd_blake3_leaf_batch_t * cache ) {
+fd_blake3_append_cached( fd_blake3_t * sha, void const * _data, ulong sz, fd_blake3_leaf_cache_t * cache ) {
 
   /* If no data to append, we are done */
 

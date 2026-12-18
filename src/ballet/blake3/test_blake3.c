@@ -1054,7 +1054,8 @@ test_blake3_hash_para_tail( void ) {
 
 static void
 test_cached_leaves( void ) {
-  fd_blake3_leaf_batch_t cache[8] = {0};
+  fd_blake3_leaf_batch_t batches[8] = {0};
+  fd_blake3_leaf_cache_t cache = { .batches=batches };
   fd_blake3_t sha[1];
   uchar input[ 8UL*FD_BLAKE3_PRIVATE_BUF_MAX+17UL ] = {0};
   uchar got[32], expected[32];
@@ -1063,7 +1064,7 @@ test_cached_leaves( void ) {
     ulong sz = sizeof(input) - (i%19UL);
     if( i>=6UL ) input[ fd_ulong_hash( i )%sz ]++;
     fd_blake3_append( fd_blake3_init( sha ), input, prefix );
-    fd_blake3_append_cached( sha, input+prefix, sz-prefix, cache );
+    fd_blake3_append_cached( sha, input+prefix, sz-prefix, &cache );
     fd_blake3_fini( sha, got );
     fd_blake3_hash( input, sz, expected );
     FD_TEST( !memcmp( expected, got, 32UL ) );

@@ -10,6 +10,7 @@ enum fd_diff_kind { FD_DIFF_FULL, FD_DIFF_PATCH, FD_DIFF_META, FD_DIFF_DELETE };
 
 struct fd_diff_write {
   enum fd_diff_kind kind;
+  fd_accdb_t * db;
   ulong slot, bank_seq, txn_index, write_version, base_version;
   ulong lamports;
   int executable, is_block_write;

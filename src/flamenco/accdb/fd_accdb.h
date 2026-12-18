@@ -61,6 +61,11 @@ typedef struct fd_accdb_entry fd_acc_t;
 
 FD_PROTOTYPES_BEGIN
 
+/* Return the held line's sequence. Only a committed sparse overwrite
+   narrows the changed interval [lo,hi) relative to sequence minus two. */
+ulong
+fd_accdb_last_change( fd_accdb_t * db, fd_acc_t const * a, ulong * lo, ulong * hi );
+
 FD_FN_CONST ulong
 fd_accdb_align( void );
 
