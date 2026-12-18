@@ -7,6 +7,7 @@
 #include "fd_accdb_shmem.h"
 #include "fd_accdb_private.h"
 #include "../../util/fd_util.h"
+#include "../../util/fd_hash32.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -306,6 +307,24 @@ test_snapshot( void ) {
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   fd_accdb_readahead_prefix( accdb, key, 82UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
+
+  /* A cold key sharing the hot key's bucket still gets a read. */
+  ulong mask = g_shmem->chain_cnt-1UL;
+  ulong hash = fd_hash32( key, g_shmem->seed );
+  uchar other[32];
+  ulong collision = 2UL;
+  for( ; collision<n; collision++ ) {
+    if( !(collision%5UL) ) continue; /* Keep the incremental keys cold. */
+    key_of( collision, other );
+    if( other[0]!=key[0] && !((fd_hash32( other, g_shmem->seed )^hash) & mask) ) break;
+  }
+  FD_TEST( collision<n );
+  fd_accdb_readahead( accdb, other );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+  check_acct( accdb, root, collision, ver[collision] );
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
 
   /* Incremental: a fork with version 2 of every fifth account (R holds

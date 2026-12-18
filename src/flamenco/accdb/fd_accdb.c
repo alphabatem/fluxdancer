@@ -1740,15 +1740,16 @@ void
 fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap ) {
   if( !loc_on( accdb ) ) return;
   ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
-  /* R can outlive its data.  Skip hot heads and obvious hash collisions. */
+  /* A lone unrelated head cannot hide a cached copy of this key. */
   ulong ra_sz = sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA;
   uint a = FD_VOLATILE_CONST( accdb->acc_map[ idx ] );
   if( a!=UINT_MAX ) {
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
-    uint es = FD_VOLATILE_CONST( m->executable_size );
-    if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
-    if( FD_VOLATILE_CONST( m->key.pubkey[0] )!=pubkey[0] ) return;
-    ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
+    if( FD_VOLATILE_CONST( m->key.pubkey[0] )==pubkey[0] ) {
+      uint es = FD_VOLATILE_CONST( m->executable_size );
+      if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
+      ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
+    } else if( FD_VOLATILE_CONST( m->map.next )!=UINT_MAX ) return;
   }
   ulong limit = fd_ulong_sat_add( sizeof(fd_accdb_disk_meta_t), cap );
   loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), fd_ulong_min( ra_sz, limit ) );
