@@ -8,6 +8,7 @@
 
 static fd_bank_t bank;
 static fd_accdb_t * db;
+static fd_accdb_t * peer;
 static uchar const key[32] = { 0xBB };
 static char const * journal;
 static int fd, intra;
@@ -107,6 +108,53 @@ check_feed( void ) {
 }
 
 static void
+check_sparse_commit( ulong len, uint mask ) {
+  static uchar expected[ 4264853UL ];
+  static fd_txn_out_t out;
+  uint prev = UINT_MAX;
+  out.err.is_committable = 1;
+  out.accounts.cnt = 1;
+  out.accounts.is_writable[0] = out.accounts.account_acquired[0] = out.accounts.touched[0] = 1;
+  memcpy( out.accounts.keys[0].uc, key, 32 );
+  for( int i=0; i<=5; i++ ) {
+    if( i==3 ) {
+      uchar const missing[32] = { 0x9D };
+      uchar const * keys[2] = { missing, key };
+      int writable[2] = { 1, 1 };
+      fd_acc_t discard[2];
+      ulong copied = fd_accdb_metrics( peer )->bytes_copied;
+      fd_accdb_acquire( peer, bank.accdb_fork_id, 2UL, keys, writable, discard );
+      if( intra && len>(1UL<<20) ) FD_TEST( fd_accdb_metrics( peer )->bytes_copied==copied );
+      FD_TEST( discard[1].data_len==len && !memcmp( discard[1].data, expected, len ) );
+      discard[1].data[90000] ^= 1;
+      fd_accdb_release( peer, 2UL, discard );
+    }
+    fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
+    FD_TEST( !a._clean_chunks );
+    if( i ) FD_TEST( a.data_len==len-(ulong)(i==5) && !memcmp( a.data, expected, a.data_len ) );
+    if( intra && (i==2 || i==3) ) FD_TEST( a._cidx==prev );
+    prev = a._cidx;
+    if( i==5 ) { fd_accdb_unwrite_one( db, &a ); break; }
+    a.lamports = 1;
+    a.commit = 1;
+    a.data_len = len - (ulong)(i==4);
+    if( !i ) memset( a.data, 0, a.data_len );
+    if( i==1 ) {
+      memset( a.data+(1UL<<fd_accdb_copy_lg( len ))-1UL, 1, 2 );
+      a.data[a.data_len-1] = 2;
+    }
+    out.accounts.account[0] = &a;
+    out.accounts.is_bundle = i==3;
+    fd_diff_capture_txn( &bank, db, &out, (ulong)i );
+    uint clean = i==1 ? (mask>>1)&~3U : i==2 ? mask : 0U;
+    FD_TEST( a._clean_chunks==(intra ? clean : 0U) );
+    if( i==3 ) a.data[90000] = 3;
+    memcpy( expected, a.data, a.data_len );
+    fd_accdb_unwrite_one( db, &a );
+  }
+}
+
+static void
 check_demo_overrun( void ) {
   FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 256L )==sizeof(capacity) );
   fd_diff_shadow_slot( 55UL );
@@ -119,7 +167,8 @@ check_demo_overrun( void ) {
 int
 main( int argc, char ** argv ) {
   fd_svm_mini_limits_t limits[1];
-  fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, fd_svm_mini_limits_default( limits ) );
+  fd_svm_mini_limits_default( limits )->accdb_joiner_cnt = 2;
+  fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, limits );
   FD_TEST( argc==3 );
   journal=argv[1]; intra=atoi(argv[2]);
   fd=open( journal, O_RDWR );
@@ -128,6 +177,9 @@ main( int argc, char ** argv ) {
   fd_svm_mini_params_t params[1];
   ulong root_idx=fd_svm_mini_reset( mini, fd_svm_mini_params_default( params ) );
   db=mini->runtime->accdb;
+  void * mem = aligned_alloc( fd_accdb_align(), fd_accdb_footprint( mini->accdb_max_live_slots, 0 ) );
+  peer = fd_accdb_join( fd_accdb_new( mem, fd_accdb_shmem_join( mini->accdb_shmem_mem ), mini->accdb_fd, 0UL, NULL, NULL, 0UL, 0 ) );
+  FD_TEST( peer );
   fd_accdb_fork_id_t root=fd_svm_mini_bank( mini, root_idx )->accdb_fork_id;
   branch( root, 1, 0 );
   write_key( 0, -1, 10, FD_DIFF_FULL );
@@ -141,6 +193,8 @@ main( int argc, char ** argv ) {
   branch( bank.accdb_fork_id, 100004, 4 );
   pthread_t thread;
   FD_TEST( !pthread_create( &thread, NULL, other_lane, NULL ) && !pthread_join( thread, NULL ) );
+  check_sparse_commit( (1UL<<20)-3UL, UINT_MAX );
+  check_sparse_commit( 4264853UL, 0x1FFFFU );
   branch( common, 100004, 1 );
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
@@ -167,6 +221,7 @@ main( int argc, char ** argv ) {
   FD_TEST( !read_word( 40UL ) );
   close( fd );
   fd_diff_capture=NULL;
+  free( mem );
   fd_svm_test_halt( mini );
   return 0;
 }

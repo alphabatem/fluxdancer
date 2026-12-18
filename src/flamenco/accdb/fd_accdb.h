@@ -9,6 +9,12 @@
 
 #define FD_ACCDB_ALIGN (128UL)
 
+/* Smallest power-of-two chunk that fits 32 bits, at least 32 KiB. */
+static inline int
+fd_accdb_copy_lg( ulong sz ) {
+  return sz<=(1UL<<20) ? 15 : fd_ulong_find_msb( sz-1UL )-4;
+}
+
 /* Well-known file descriptor numbers for the accounts database backing
    file.  Tiles inherit these from the parent process which dups the
    accounts file to these fds before fork+exec, so seccomp filters can
@@ -29,6 +35,7 @@ struct fd_accdb_entry {
   uchar   prior_owner[ 32UL ];
   ulong   prior_lamports;
   int     prior_executable;
+  uint    _clean_chunks; /* Unchanged chunks on final in-place commit. */
   ulong   prior_data_len;
   uchar * prior_data;
 
