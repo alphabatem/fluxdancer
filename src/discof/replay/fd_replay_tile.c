@@ -5089,7 +5089,10 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->leader_stats.slot = ULONG_MAX;
   ctx->sched = fd_sched_join( fd_sched_new( sched_mem, ctx->rng, tile->replay.sched_depth, tile->replay.max_live_slots, ctx->max_shreds_per_block, ctx->max_txn_per_slot, fd_topo_tile_name_cnt( topo, "execrp" ) ) );
   FD_TEST( ctx->sched );
-  if( accdb_sleep && tile->replay.diff_shadow_path[0] ) fd_sched_set_lthash_speculation( ctx->sched, 0 );
+  if( accdb_sleep && tile->replay.diff_shadow_path[0] ) {
+    fd_sched_set_lthash_speculation( ctx->sched, 0 );
+    fd_sched_set_sigverify_group( ctx->sched, FD_SCHED_SIGVERIFY_SIG_PARA );
+  }
 
   ctx->lthash_rec->cnt  = 0UL;
   ctx->lthash_rec->max  = FD_SCHED_LTHASH_START_WRITES_MAX;

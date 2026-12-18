@@ -741,15 +741,14 @@ FD_UNIT_TEST( execrp_sigverify_batch ) {
   test_env_t * env = test_env_create();
   fd_bank_t * bank = fd_svm_mini_bank( env->mini, env->bank_idx );
 
-  /* As many transactions as a task carries, up to 3 */
-  ulong const cnt = fd_ulong_min( 3UL, FD_EXECRP_SIGVERIFY_SIG_PARA );
+  ulong const cnt = FD_EXECRP_SIGVERIFY_SIG_PARA;
   ulong const bad = cnt/2UL;
 
   fd_pubkey_t data_acct = { .ul = { 0x9393UL } };
-  uchar private_key[ 3 ][ 32 ];
+  uchar private_key[ FD_EXECRP_SIGVERIFY_SIG_PARA ][ 32 ];
   for( ulong i=0UL; i<cnt; i++ ) fd_memset( private_key[ i ], (int)(0x41UL+i), 32UL );
 
-  fd_txn_p_t txn[ 3 ];
+  fd_txn_p_t txn[ FD_EXECRP_SIGVERIFY_SIG_PARA ];
   for( ulong i=0UL; i<cnt; i++ ) test_build_signed_txn( txn+i, bank, private_key[ i ], data_acct );
   ulong sig_cnt = 0UL;
   for( ulong i=0UL; i<cnt; i++ ) sig_cnt += TXN( txn+i )->signature_cnt;

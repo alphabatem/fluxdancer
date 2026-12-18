@@ -643,7 +643,7 @@ struct fd_sched {
   uint                  bypass_alut_resolution:1; /* Test/fuzz: skip ALUT resolution (no accdb). */
   uint                  cert_dispatch:1;          /* Set if footer certs can go out as tasks ahead of BLOCK_END.  Off when replay verifies them all at block end. */
   uint                  lthash_speculate:1;
-  ulong                 sigverify_group; /* Signature count a sigverify task collects, FD_ED25519_VERIFIER_GROUP in production */
+  ulong                 sigverify_group; /* Signature count a sigverify task collects */
   long                  txn_in_flight_last_tick;
   long                  next_ready_last_tick;
   ulong                 next_ready_last_bank_idx;
@@ -4707,7 +4707,7 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
 /* Build a sigverify task out of the queued transactions in parse order
    and dispatch it to exec_tile_idx.  Transactions join the task while
    their signatures fit in a group of sched->sigverify_group; a
-   transaction with more signatures than a group goes alone.  A task
+   transaction with more signatures than a group goes alone.  A SIMD task
    short of a group waits for more transactions, unless none can come
    (the block is fully ingested) or nothing of the block is in flight
    to wait on.  Returns whether a task was dispatched. */
@@ -4728,7 +4728,7 @@ dispatch_sigverify( fd_sched_t * sched, fd_sched_block_t * block, ulong bank_idx
     txn_idx = sched->txn_info_pool[ txn_idx ].next_idx;
     if( FD_LIKELY( sig_cnt>=group ) ) break;
   }
-  if( FD_UNLIKELY( cnt==queued_cnt && sig_cnt<group && !block->fec_eos && block_in_flight_cnt( block ) ) ) return 0;
+  if( FD_UNLIKELY( FD_ED25519_VERIFIER_GROUP>1UL && cnt==queued_cnt && sig_cnt<group && !block->fec_eos && block_in_flight_cnt( block ) ) ) return 0;
   FD_TEST( cnt && cnt<=FD_SCHED_SIGVERIFY_SIG_PARA );
 
   out->task_type = FD_SCHED_TT_TXN_SIGVERIFY;
