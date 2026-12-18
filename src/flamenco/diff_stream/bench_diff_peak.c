@@ -9,13 +9,12 @@
 #include "../../disco/fd_txn_p.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
 FD_IMPORT_BINARY( elf, "src/ballet/sbpf/fixtures/hello_solana_program.so" );
 
-#define TXN_MAX 1024UL
+#define TXN_MAX 2304UL
 static fd_txn_p_t txns[ TXN_MAX ];
 static fd_txn_out_t out;
 static fd_pubkey_t const program = {{ 0xCC }};
@@ -51,9 +50,14 @@ make_txn( ulong i, ulong calls, fd_hash_t const * hash, fd_pubkey_t const * paye
     fd_txn_builder_instr_close( b );
   }
   uchar ix[17] = { [0]=FD_BPF_INSTR_WRITE, [8]=1, [16]=(uchar)(1+i/8) };
-  FD_TEST( fd_txn_builder_instr_open( b, &fd_solana_bpf_loader_upgradeable_program_id, ix, sizeof(ix) ) );
+  if( !calls ) {
+    FD_STORE( uint,  ix,   2U );
+    FD_STORE( ulong, ix+4, 1000UL );
+    FD_TEST( fd_txn_builder_instr_open( b, &fd_solana_system_program_id, ix, 12UL ) );
+    FD_TEST( fd_txn_builder_instr_account_push( b, payer, FD_TXN_ACCT_CAT_WRITABLE ) );
+  } else FD_TEST( fd_txn_builder_instr_open( b, &fd_solana_bpf_loader_upgradeable_program_id, ix, sizeof(ix) ) );
   FD_TEST( fd_txn_builder_instr_account_push( b, buffer, FD_TXN_ACCT_CAT_WRITABLE ) );
-  FD_TEST( fd_txn_builder_instr_account_push( b, payer, FD_TXN_ACCT_CAT_SIGNER ) );
+  if( calls ) FD_TEST( fd_txn_builder_instr_account_push( b, payer, FD_TXN_ACCT_CAT_SIGNER ) );
   fd_txn_builder_instr_close( b );
   fd_txn_p_t * tx = txns+i;
   FD_TEST( fd_txn_build_p( b, tx ) );
@@ -103,11 +107,13 @@ int
 main( int argc, char ** argv ) {
   ulong calls = fd_env_strip_cmdline_ulong( &argc, &argv, "--calls", NULL, 3500UL );
   ulong cnt   = fd_env_strip_cmdline_ulong( &argc, &argv, "--txns", NULL, 600UL );
+  ulong transfers = fd_env_strip_cmdline_ulong( &argc, &argv, "--transfers", NULL, 0UL );
   ulong cache = fd_env_strip_cmdline_contains( &argc, &argv, "--signer-cache" )
                 ? FD_ED25519_VERIFIER_TXN_CACHE : FD_ED25519_VERIFIER_CACHE_OFF;
-  FD_TEST( cnt && cnt<=TXN_MAX && calls>=cnt && calls<=6*cnt );
+  FD_TEST( transfers<cnt && cnt<=TXN_MAX && calls>=cnt-transfers && calls<=6*(cnt-transfers) );
   fd_svm_mini_limits_t limits[1];
-  fd_svm_mini_limits_default( limits )->max_txn_per_slot = TXN_MAX;
+  fd_svm_mini_limits_default( limits )->max_txn_per_slot = fd_ulong_max( cnt, 1024UL );
+  limits->max_accounts += 4UL*transfers;
   fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, limits );
   FD_TEST( argc==1 && fd_sha512_join( fd_sha512_new( sha ) ) );
   fd_svm_mini_params_t params[1];
@@ -116,7 +122,16 @@ main( int argc, char ** argv ) {
   ulong r = fd_svm_mini_attach_child( mini, genesis, 1UL );
   fd_bank_t * root = fd_svm_mini_bank( mini, r );
   root->f.rbh_lamports_per_sig = 5000UL;
-  prepare( mini, root, cnt, calls );
+  prepare( mini, root, cnt-transfers, calls );
+  for( ulong i=cnt-transfers; i<cnt; i++ ) {
+    fd_pubkey_t payer, recipient = { .ul={0xDDUL,i} };
+    uchar seed[32] = { [8]=1 };
+    FD_STORE( ulong, seed, i );
+    fd_ed25519_public_from_private( payer.uc, seed, sha );
+    fd_svm_mini_add_lamports( mini, root->accdb_fork_id, &payer, 1000000000UL );
+    fd_svm_mini_add_lamports( mini, root->accdb_fork_id, &recipient, 1000000000UL );
+    make_txn( i, 0UL, &root->f.poh, &payer, &recipient, seed );
+  }
   fd_svm_mini_freeze( mini, r );
   fd_svm_mini_advance_root( mini, r );
   fd_bank_t * bank = fd_svm_mini_bank( mini, fd_svm_mini_attach_child( mini, r, 2UL ) );
@@ -144,6 +159,11 @@ main( int argc, char ** argv ) {
   long done = cpu_ns();
   fd_diff_shadow_bank( FD_SHADOW_COMPLETE, bank, 0UL, NULL );
   FD_TEST( fd_diff_capture && *fd_diff_capture->sequence==3*cnt+2 );
+  for( ulong i=cnt-transfers; i<cnt; i++ ) {
+    uchar const * keys = txns[i].payload+TXN(txns+i)->acct_addr_off;
+    FD_TEST( fd_accdb_lamports( mini->runtime->accdb, bank->accdb_fork_id, keys    )==999994000UL );
+    FD_TEST( fd_accdb_lamports( mini->runtime->accdb, bank->accdb_fork_id, keys+32 )==1000001000UL );
+  }
   printf( "txns=%lu cu=%lu records=%lu signer_hits=%lu verify_cpu_ms=%.2f execute_commit_cpu_ms=%.2f total_cpu_ms=%.2f\n",
           cnt, bank->f.total_compute_units_used, *fd_diff_capture->sequence, fd_ed25519_verifier_hit_cnt( verifier ),
           (double)(verified-start)/1e6, (double)(done-verified)/1e6, (double)(done-start)/1e6 );
