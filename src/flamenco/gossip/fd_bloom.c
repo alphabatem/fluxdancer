@@ -1,7 +1,7 @@
 #include "fd_bloom.h"
 
 #include "../../util/log/fd_log.h"
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 #include "../../util/simd/fd_avx512.h"
 #endif
 
@@ -193,7 +193,7 @@ fd_bloom_contains( fd_bloom_t *  bloom,
   return 1;
 }
 
-#if FD_HAS_AVX512 && FD_HAS_INT128
+#if FD_HAS_AVX512_BASE && FD_HAS_INT128
 
 /* bloom_bit is h%bits_len.  magic is floor((2^64-1)/bits_len), which
    makes q floor(h/bits_len) or one less. */
