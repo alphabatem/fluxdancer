@@ -299,9 +299,13 @@ test_snapshot( void ) {
   ulong reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead_prefix( accdb, key, 82UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
   check_acct( accdb, root, 1UL, ver[1] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
+  fd_accdb_readahead_prefix( accdb, key, 82UL );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
 
   /* Incremental: a fork with version 2 of every fifth account (R holds

@@ -1730,6 +1730,11 @@ loc_readahead_key( fd_accdb_t * accdb, fd_accdb_loc_key_t key, ulong ra_sz ) {
 
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
+  fd_accdb_readahead_prefix( accdb, pubkey, ULONG_MAX );
+}
+
+void
+fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap ) {
   if( !loc_on( accdb ) ) return;
   ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
   /* R can outlive its data.  Skip hot heads and obvious hash collisions. */
@@ -1742,7 +1747,8 @@ fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
     if( FD_VOLATILE_CONST( m->key.pubkey[0] )!=pubkey[0] ) return;
     ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
   }
-  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), ra_sz );
+  ulong limit = fd_ulong_sat_add( sizeof(fd_accdb_disk_meta_t), cap );
+  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), fd_ulong_min( ra_sz, limit ) );
 }
 
 static void

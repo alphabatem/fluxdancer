@@ -379,6 +379,10 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
 
+/* Limit the hint to the record header and up to cap data bytes. */
+void
+fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap );
+
 void
 fd_accdb_acquire_a( fd_accdb_t *          accdb,
                     fd_accdb_fork_id_t    fork_id,
