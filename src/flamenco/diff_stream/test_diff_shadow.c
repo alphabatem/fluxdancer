@@ -107,9 +107,10 @@ check_feed( void ) {
 }
 
 static void
-check_sparse_commit( void ) {
-  static uchar expected[ (1UL<<20)-3UL ];
+check_sparse_commit( ulong len, uint mask ) {
+  static uchar expected[ 4264853UL ];
   static fd_txn_out_t out;
+  uint prev = UINT_MAX;
   out.err.is_committable = 1;
   out.accounts.cnt = 1;
   out.accounts.is_writable[0] = out.accounts.account_acquired[0] = out.accounts.touched[0] = 1;
@@ -117,20 +118,22 @@ check_sparse_commit( void ) {
   for( int i=0; i<=5; i++ ) {
     fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
     FD_TEST( !a._clean_chunks );
-    if( i ) FD_TEST( a.data_len==sizeof(expected)-(ulong)(i==5) && !memcmp( a.data, expected, a.data_len ) );
+    if( i ) FD_TEST( a.data_len==len-(ulong)(i==5) && !memcmp( a.data, expected, a.data_len ) );
+    if( intra && (i==2 || i==3) ) FD_TEST( a._cidx==prev );
+    prev = a._cidx;
     if( i==5 ) { fd_accdb_unwrite_one( db, &a ); break; }
     a.lamports = 1;
     a.commit = 1;
-    a.data_len = sizeof(expected) - (ulong)(i==4);
+    a.data_len = len - (ulong)(i==4);
     if( !i ) memset( a.data, 0, a.data_len );
     if( i==1 ) {
-      memset( a.data+FD_ACCDB_COPY_CHUNK-1, 1, 2 );
+      memset( a.data+(1UL<<fd_accdb_copy_lg( len ))-1UL, 1, 2 );
       a.data[a.data_len-1] = 2;
     }
     out.accounts.account[0] = &a;
     out.accounts.is_bundle = i==3;
     fd_diff_capture_txn( &bank, db, &out, (ulong)i );
-    uint clean = i==1 ? 0x7FFFFFFCU : i==2 ? UINT_MAX : 0U;
+    uint clean = i==1 ? (mask>>1)&~3U : i==2 ? mask : 0U;
     FD_TEST( a._clean_chunks==(intra ? clean : 0U) );
     if( i==3 ) a.data[90000] = 3;
     memcpy( expected, a.data, a.data_len );
@@ -173,7 +176,8 @@ main( int argc, char ** argv ) {
   branch( bank.accdb_fork_id, 100004, 4 );
   pthread_t thread;
   FD_TEST( !pthread_create( &thread, NULL, other_lane, NULL ) && !pthread_join( thread, NULL ) );
-  check_sparse_commit();
+  check_sparse_commit( (1UL<<20)-3UL, UINT_MAX );
+  check_sparse_commit( 4264853UL, 0x1FFFFU );
   branch( common, 100004, 1 );
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );

@@ -49,14 +49,17 @@ fd_diff_capture_account( fd_bank_t const * bank, fd_accdb_t * db, uchar const ke
   w.write_version = FD_ATOMIC_FETCH_AND_ADD( cap->sequence, 1UL ) + 1UL;
   select_payload( cap, &w, acc );
   uint clean = 0U;
-  if( FD_UNLIKELY( acc->data_len>=(128UL<<10) && acc->data_len<=32UL*FD_ACCDB_COPY_CHUNK &&
+  if( FD_UNLIKELY( acc->data_len>=(128UL<<10) &&
                    acc->_overwrite && !cap->parent_data && acc->prior_data_len==acc->data_len &&
                    (w.kind==FD_DIFF_PATCH || w.kind==FD_DIFF_META) ) ) {
-    clean = fd_uint_mask_lsb( (int)((acc->data_len+FD_ACCDB_COPY_CHUNK-1UL)/FD_ACCDB_COPY_CHUNK) );
+    int lg = fd_accdb_copy_lg( acc->data_len );
+    int cnt = 1+(int)((acc->data_len-1UL)>>lg);
+    clean = fd_uint_mask_lsb( cnt );
     for( ulong i=0; i<w.batch.update_cnt; i++ ) {
       fd_diff_update_t const * run = w.batch.updates+i;
-      clean &= ~fd_uint_mask( (int)(run->offset/FD_ACCDB_COPY_CHUNK), (int)((run->offset+run->length-1U)/FD_ACCDB_COPY_CHUNK) );
+      clean &= ~fd_uint_mask( (int)(run->offset>>lg), (int)((run->offset+run->length-1U)>>lg) );
     }
+    if( acc->data_len>(1UL<<20) && 2*fd_uint_popcnt( clean )<cnt ) clean = 0U;
   }
   cap->emit( cap->ctx, &w );
   return clean;

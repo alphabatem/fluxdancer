@@ -8,7 +8,12 @@
    current state of any accounts as-of a given fork, and update them. */
 
 #define FD_ACCDB_ALIGN (128UL)
-#define FD_ACCDB_COPY_CHUNK (32768U)
+
+/* Smallest power-of-two chunk that fits 32 bits, at least 32 KiB. */
+static inline int
+fd_accdb_copy_lg( ulong sz ) {
+  return sz<=(1UL<<20) ? 15 : fd_ulong_find_msb( sz-1UL )-4;
+}
 
 /* Well-known file descriptor numbers for the accounts database backing
    file.  Tiles inherit these from the parent process which dups the

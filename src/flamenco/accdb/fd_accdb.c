@@ -3582,9 +3582,10 @@ static inline ulong
 copy_overwrite( uchar * dst, uchar const * src, ulong sz, uint clean ) {
   if( FD_LIKELY( !clean ) ) { fd_memcpy( dst, src, sz ); return sz; }
   ulong copied = 0UL;
-  for( ulong off=0UL; off<sz; off+=FD_ACCDB_COPY_CHUNK, clean>>=1 ) {
+  ulong chunk = 1UL<<fd_accdb_copy_lg( sz );
+  for( ulong off=0UL; off<sz; off+=chunk, clean>>=1 ) {
     if( clean & 1U ) continue;
-    ulong len = fd_ulong_min( FD_ACCDB_COPY_CHUNK, sz-off );
+    ulong len = fd_ulong_min( chunk, sz-off );
     fd_memcpy( dst+off, src+off, len );
     copied += len;
   }
@@ -3627,14 +3628,13 @@ release_inner( fd_accdb_t * accdb,
       m->lamports = a->lamports;
       accdb->metrics->accounts_committed_overwrite_per_class[ c ]++;
 
-      /* Rewrite the line in place if no evictor has it, else move.  The
-         largest class always moves: its staging line is adopted as is
-         (commit_dst), which saves copying up to 10 MiB. */
+      /* A sparse overwrite can free even the largest staging line for reuse. */
       uint                    og = a->_cidx;
       fd_accdb_cache_line_t * L  = line_at( accdb, og );
       uint                    D;
       ulong                   copied = a->data_len;
-      if( c!=FD_ACCDB_CACHE_CLASS_CNT-1UL && FD_ACCDB_ACC_CIDX_CLASS( og )==c && FD_VOLATILE_CONST( L->state )==FD_ACCDB_LINE_SHARED ) {
+      if( (c!=FD_ACCDB_CACHE_CLASS_CNT-1UL || a->_clean_chunks) &&
+          FD_ACCDB_ACC_CIDX_CLASS( og )==c && FD_VOLATILE_CONST( L->state )==FD_ACCDB_LINE_SHARED ) {
         D = og;
         line_seq_open( L );
         fd_memcpy( L->owner, a->owner, 32UL );
