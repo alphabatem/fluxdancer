@@ -11,6 +11,7 @@
 #define MAGIC 0x3257444853444646UL
 #define MAGIC_TXN 0x3357444853444646UL
 #define DATA_OFF 4096UL
+#define LEAF_CACHE_BYTES (8UL<<20)
 
 struct cursor { ulong head, tail, joined, pad; };
 struct journal {
@@ -35,7 +36,8 @@ struct shadow {
   fd_acc_t const * account;
   fd_diff_update_t runs[1024];
   struct fd_diff_capture cap;
-  fd_blake3_leaf_batch_t leaves[ (8UL<<20)/FD_BLAKE3_PRIVATE_BUF_MAX ];
+  uchar large_key[32];
+  fd_blake3_leaf_batch_t leaves[ LEAF_CACHE_BYTES/FD_BLAKE3_PRIVATE_BUF_MAX ];
 };
 static __thread struct shadow * self;
 
@@ -78,10 +80,14 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
   dst += sizeof(*r);
   if( hashed ) {
     fd_acc_t const * a = s->account;
-    /* Give each size class a disjoint range [n,2n) of leaf batches. */
     ulong len = a->prior_data_len;
     fd_blake3_leaf_batch_t * cache = NULL;
-    if( len>=(128UL<<10) && len<=(4UL<<20) ) cache = s->leaves + fd_ulong_pow2_up( len )/FD_BLAKE3_PRIVATE_BUF_MAX;
+    if( len>=(128UL<<10) && len<=LEAF_CACHE_BYTES/2UL ) cache = s->leaves + fd_ulong_pow2_up( len )/FD_BLAKE3_PRIVATE_BUF_MAX;
+    /* Only repeated large writes borrow the tail of the smaller size classes. */
+    else if( len>LEAF_CACHE_BYTES/2UL && len<=LEAF_CACHE_BYTES ) {
+      if( !memcmp( s->large_key, r->key, 32UL ) ) cache = s->leaves + (LEAF_CACHE_BYTES-len)/FD_BLAKE3_PRIVATE_BUF_MAX;
+      else memcpy( s->large_key, r->key, 32UL );
+    }
     fd_hashes_account_digest( r->key, a->prior_owner, a->prior_lamports, a->prior_executable,
                               a->prior_data, len, dst, cache );
     dst += 32UL;
