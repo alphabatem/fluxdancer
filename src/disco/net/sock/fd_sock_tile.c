@@ -303,6 +303,7 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->shred_rx_cnt = fd_topo_net_shred_outs( topo, tile, ctx->shred_rx );
 
   FD_CHECK_ERR( tile->in_cnt<=MAX_NET_INS, "too many input links" );
+  ctx->tx_idle_limit = 2U*(uint)tile->in_cnt;
 
   /* The loopback-only sock tile has no TX links and is not counted */
   ctx->tx_tile_idx = 0UL;
@@ -724,7 +725,7 @@ after_credit( fd_sock_tile_t *    ctx,
     *charge_busy |= poll_rx( ctx, stem )!=0UL;
     return;
   }
-  if( ctx->tx_idle_cnt > (stem->sleep && !ctx->batch_cnt ? 2UL*MAX_NET_INS : 512UL) ) {
+  if( ctx->tx_idle_cnt > (stem->sleep && !ctx->batch_cnt ? ctx->tx_idle_limit : 512U) ) {
     if( ctx->batch_cnt ) {
       flush_tx_batch( ctx );
     }
