@@ -1474,7 +1474,7 @@ run_sigverify_batch_case( ulong group ) {
         int partial;
         FD_TEST( sv->cnt==model_sigverify_cnt( txn_sig_cnt, txn_cnt, next_local, group, &partial ) );
         if( partial ) {
-          FD_TEST( (pending_cnt>0UL)==(group==2UL) );
+          FD_TEST( (pending_cnt>0UL)==(FD_ED25519_VERIFIER_GROUP==1UL) );
           FD_TEST( next_local+sv->cnt==txn_cnt );  /* the tail of the block */
           partial_cnt++;
         }
@@ -1510,7 +1510,7 @@ run_sigverify_batch_case( ulong group ) {
     }
   }
   FD_TEST( next_local==txn_cnt );
-  FD_TEST( task_cnt==(group==8UL ? 5UL : group==2UL ? 10UL : txn_cnt) );
+  FD_TEST( task_cnt==(group==8UL ? 5UL : group==4UL ? 7UL : txn_cnt) );
   FD_TEST( partial_cnt==(group>1UL) );
   FD_TEST( exec_cnt==txn_cnt );
   FD_TEST( fd_sched_is_drained( sched ) );
