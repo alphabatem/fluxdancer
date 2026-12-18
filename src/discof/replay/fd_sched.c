@@ -4565,6 +4565,11 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
       fd_slot_hashes_t slot_hashes_view[1];
       if( FD_LIKELY( have_slot_hashes &&
                      fd_sysvar_slot_hashes_view( slot_hashes_view, slot_hashes_buf, slot_hashes_sz ) ) ) {
+        /* Start cold table reads together before resolving them in order. */
+        if( txn->addr_table_lookup_cnt>1U ) {
+          fd_txn_acct_addr_lut_t const * luts = fd_txn_get_address_tables_const( txn );
+          for( ulong i=0UL; i<txn->addr_table_lookup_cnt; i++ ) fd_accdb_readahead( alut_ctx->accdb, payload+luts[i].addr_off );
+        }
         serializing = !!fd_runtime_load_txn_address_lookup_tables( txn, payload, alut_ctx->accdb, alut_ctx->fork_id, alut_ctx->els, slot_hashes_view, sched->aluts );
         sched->metrics->alut_success_cnt += (uint)!serializing;
       } else {
