@@ -69,6 +69,7 @@ struct fd_sock_tile {
   /* TX SOCK_RAW socket */
   int   tx_sock;
   uint  tx_idle_cnt;
+  uint  tx_idle_limit;
   uint  bind_address;
   ulong tx_tile_idx;
   ulong tx_tile_cnt;
