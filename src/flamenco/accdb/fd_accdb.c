@@ -4071,6 +4071,42 @@ fd_accdb_data_len( fd_accdb_t *       accdb,
   return result;
 }
 
+ulong
+fd_accdb_data_len_sum( fd_accdb_t *          accdb,
+                       fd_accdb_fork_id_t    fork_id,
+                       ulong                 cnt,
+                       uchar const * const * pubkeys ) {
+  FD_TEST( cnt<=FD_ACCDB_MAX_TX_ACCOUNT_LOCKS );
+  uchar const * miss[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
+  ulong miss_cnt = 0UL;
+  ulong sum = 0UL;
+  EPOCH_ENTER();
+  fd_accdb_fork_t const * fork = &accdb->fork_pool[ fork_id.val ];
+  uint root_generation = accdb->fork_pool[ FD_VOLATILE_CONST( accdb->shmem->root_fork_id ).val ].shmem->generation;
+  for( ulong i=0UL; i<cnt; i++ ) {
+    uint idx = (uint)( fd_hash32( pubkeys[i], accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
+    uint a = r_walk( accdb, fork, fork_id.val, root_generation, pubkeys[i], idx );
+    if( FD_UNLIKELY( a==UINT_MAX ) ) { miss[ miss_cnt++ ] = pubkeys[i]; continue; }
+    fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
+    if( FD_VOLATILE_CONST( m->lamports ) ) sum += FD_ACCDB_SIZE_DATA( FD_VOLATILE_CONST( m->executable_size ) );
+  }
+  if( FD_UNLIKELY( miss_cnt && loc_on( accdb ) ) ) {
+    ulong before = fd_histf_sum( accdb->metrics->disk_read_duration );
+    int prefetched = 0;
+    for( ulong i=0UL; i<miss_cnt; i++ ) {
+      ulong lamports; uint es, gen;
+      if( visible_meta( accdb, fork_id, miss[i], &lamports, &es, &gen ) && lamports ) sum += FD_ACCDB_SIZE_DATA( es );
+      /* Give scheduler reads a chance to finish before requesting more headers. */
+      if( !prefetched && i+2UL<miss_cnt && fd_histf_sum( accdb->metrics->disk_read_duration )-before>=20000UL ) {
+        loc_readahead_batch( accdb, miss_cnt-i-1UL, miss+i+1UL, NULL, sizeof(fd_accdb_disk_meta_t) );
+        prefetched = 1;
+      }
+    }
+  }
+  EPOCH_EXIT();
+  return sum;
+}
+
 #undef EPOCH_ENTER
 #undef EPOCH_EXIT
 
