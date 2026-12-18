@@ -1404,8 +1404,7 @@ ingest_multisig_block( fd_sched_t *  sched,
    transactions carry txn_sig_cnt[ i ] signatures: transactions join
    while their signatures fit in a group, a transaction with more than
    a group goes alone.  *partial is set when the block runs out before
-   the group fills; the sched dispatches such a task only once the
-   block has nothing in flight. */
+   the group fills. */
 
 static ulong
 model_sigverify_cnt( ulong const * txn_sig_cnt,
@@ -1428,8 +1427,7 @@ model_sigverify_cnt( ulong const * txn_sig_cnt,
 
 /* Sigverify tasks take consecutive transactions of a block up to a
    group of group signatures; a transaction with more signatures than a
-   group goes alone, and the tail of the block goes out as a partial
-   group once nothing of the block is in flight. */
+   group goes alone. Only SIMD waits before sending a partial group. */
 
 static void
 run_sigverify_batch_case( ulong group ) {
@@ -1438,7 +1436,7 @@ run_sigverify_batch_case( ulong group ) {
   fd_sched_set_sigverify_group( sched, group );
 
   /* Signature count of each transaction of the microblock, in order */
-  static ulong const txn_sig_cnt[] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, FD_TXN_SIG_MAX, 1, 1, 1, 5, 4 };
+  static ulong const txn_sig_cnt[] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, FD_TXN_SIG_MAX, 1, 1, 1, 5, 1 };
   ulong const txn_cnt = sizeof(txn_sig_cnt)/sizeof(txn_sig_cnt[0]);
 
   ingest_multisig_block( sched, txn_sig_cnt, txn_cnt );
@@ -1476,7 +1474,7 @@ run_sigverify_batch_case( ulong group ) {
         int partial;
         FD_TEST( sv->cnt==model_sigverify_cnt( txn_sig_cnt, txn_cnt, next_local, group, &partial ) );
         if( partial ) {
-          FD_TEST( !pending_cnt );                 /* nothing of the block in flight */
+          FD_TEST( (pending_cnt>0UL)==(group==2UL) );
           FD_TEST( next_local+sv->cnt==txn_cnt );  /* the tail of the block */
           partial_cnt++;
         }
@@ -1512,8 +1510,8 @@ run_sigverify_batch_case( ulong group ) {
     }
   }
   FD_TEST( next_local==txn_cnt );
-  FD_TEST( task_cnt==fd_ulong_if( group==8UL, 5UL, txn_cnt ) ); /* 8x1 | 1,1 | 12 | 1,1,1,5 | 4 */
-  FD_TEST( partial_cnt==(group>4UL) );
+  FD_TEST( task_cnt==(group==8UL ? 5UL : group==2UL ? 10UL : txn_cnt) );
+  FD_TEST( partial_cnt==(group>1UL) );
   FD_TEST( exec_cnt==txn_cnt );
   FD_TEST( fd_sched_is_drained( sched ) );
 
@@ -5566,7 +5564,7 @@ main( int     argc,
   run_lthash_writer_bound_case( 4 );
   run_lthash_writer_bound_full_case();
   run_sigverify_batch_case( 1UL );
-  if( FD_ED25519_VERIFIER_GROUP==8UL ) run_sigverify_batch_case( 8UL ); /* the group is capped at FD_ED25519_VERIFIER_GROUP */
+  run_sigverify_batch_case( FD_SCHED_SIGVERIFY_SIG_PARA );
   run_sigverify_abandon_case();
 
   fd_wksp_delete_anonymous( test_wksp );

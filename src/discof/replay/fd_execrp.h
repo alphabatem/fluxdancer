@@ -46,10 +46,9 @@ typedef struct fd_execrp_txn_exec_msg fd_execrp_txn_exec_msg_t;
 
 /* A sigverify task carries up to FD_EXECRP_SIGVERIFY_SIG_PARA
    consecutive transactions of one bank, whose signatures fill the
-   group the exec tile verifies together.  Every transaction carries a
-   signature, so a group holds at most FD_ED25519_VERIFIER_GROUP
-   transactions. */
-#define FD_EXECRP_SIGVERIFY_SIG_PARA FD_ED25519_VERIFIER_GROUP
+   group the exec tile verifies together.  A sleeping observer can
+   share one wakeup across two scalar verifications. */
+#define FD_EXECRP_SIGVERIFY_SIG_PARA (FD_ED25519_VERIFIER_GROUP==1UL ? 2UL : FD_ED25519_VERIFIER_GROUP)
 struct fd_execrp_txn_sigverify_msg {
   ulong      bank_idx;
   ulong      cnt;
