@@ -683,6 +683,7 @@ struct fd_accdb_shmem_private {
   /* Synchronization with snapshot producer to inhibit compaction
      Holds one of FD_ACCDB_SNAPSHOT_SYNC_* */
   ulong snapshot_sync __attribute__((aligned(64)));
+  long  reward_ticks;
 
   /* Each joiner epoch is padded to a full cache line to prevent
      false sharing between joiners writing to adjacent slots. */
@@ -784,6 +785,15 @@ struct fd_accdb_shmem_private {
 
   ulong magic; /* ==FD_ACCDB_SHMEM_MAGIC */
 };
+
+static inline int
+fd_accdb_compaction_paced( fd_accdb_shmem_t const * shmem, long interval, long last, long now ) {
+  fd_accdb_shmem_metrics_t const * m = shmem->shmetrics;
+  if( FD_VOLATILE_CONST( m->compactions_requested )>m->compactions_completed+2UL ) return 0;
+  if( last && now-last<interval ) return 1;
+  long reward = FD_VOLATILE_CONST( shmem->reward_ticks );
+  return reward && (ulong)(now-reward)<2UL*(ulong)interval;
+}
 
 /* fd_accdb_shmem_cache_alloc_reset makes every cache line FREE and
    empty, with no hints, holds or idle reservation credits.

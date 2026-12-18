@@ -1473,6 +1473,7 @@ fd_distribute_partitioned_epoch_rewards( fd_bank_t *          bank,
       stake_rewards = fd_bank_stake_rewards_modify( bank );
     }
 
+    if( FD_UNLIKELY( fd_diff_capture ) ) fd_accdb_note_reward_partition( accdb );
     distribute_epoch_rewards_in_partition( stake_rewards, partition_idx, bank, accdb, capture_ctx );
   }
 
