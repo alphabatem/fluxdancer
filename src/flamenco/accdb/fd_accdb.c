@@ -1388,14 +1388,16 @@ static inline void
 loc_writeback( fd_accdb_t *                  accdb,
                fd_accdb_cache_line_t const * line,
                uint                          cidx,
-               ulong                         off ) {
+               ulong                         off,
+               ulong                         sz ) {
   if( FD_LIKELY( !loc_on( accdb ) ) ) return;
   uint idx = FD_VOLATILE_CONST( line->slot_idx );
   if( FD_LIKELY( idx==UINT_MAX || (ulong)idx>=fd_accdb_loc_slot_cnt( accdb->loc ) ) ) return;
   ulong * slot = fd_accdb_loc_slot_at( accdb->loc, idx );
   ulong   w    = FD_VOLATILE_CONST( *slot );
   if( fd_accdb_loc_slot_dirty( w ) && fd_accdb_loc_slot_off( w )==(ulong)cidx ) {
-    FD_ATOMIC_CAS( slot, w, fd_accdb_loc_slot_with( w, off ) );   /* lost: loc_set published it */
+    if( FD_ATOMIC_CAS( slot, w, fd_accdb_loc_slot_with( w, off ) )==w )
+      fd_accdb_loc_set_pages( accdb->loc, slot, off, sz );
   }
 }
 
@@ -1563,7 +1565,8 @@ loc_set( fd_accdb_t *               accdb,
     if( FD_UNLIKELY( !slot ) ) FD_LOG_ERR(( "accounts database location table is full, increase [accounts.max_accounts], current value is %lu", accdb->shmem->max_accounts ));
     FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_used, 1UL );
   }
-  if( dirty ) {
+  if( !dirty ) fd_accdb_loc_set_pages( loc, slot, off, rec_sz( m->executable_size ) );
+  else {
     /* Bind the line to the slot, then recheck: a writeback that swapped
        the offset before it saw slot_idx left the slot DIRTY (Dekker with
        loc_writeback) */
@@ -1707,7 +1710,7 @@ loc_promote( fd_accdb_t *                 accdb,
    each with a header read (and phase 5 then reads the data).  Serial,
    that is one disk round trip per account.  Instead: key and prefetch
    every miss's buckets (memory), then readahead() every candidate
-   record, header plus the first FD_ACCDB_LOC_RA_DATA bytes of data, so
+   record, using its page count hint when available, so
    the kernel reads them in parallel; loc_acquire's header reads and
    most data reads then hit the page cache.  Candidates come from a racy
    scan: a stale one costs a wasted readahead.  A DIRTY slot names a
@@ -1723,7 +1726,7 @@ loc_readahead_key( fd_accdb_t * accdb, fd_accdb_loc_key_t key, ulong ra_sz ) {
   for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key, it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
     ulong w = FD_VOLATILE_CONST( *s );
     if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
-    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
+    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), fd_accdb_loc_ra_sz( accdb->loc, s, ra_sz ) );
     FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
   }
 }
@@ -1868,7 +1871,7 @@ line_writeback( fd_accdb_t *             accdb,
       FD_COMPILER_MFENCE();  /* the records before their offsets */
       for( ulong x=0UL; x<n; x++ ) {
         if( off_publish( accdb, &accdb->acc_pool[ line[ who[ x ] ]->acc_idx ], cidx[ who[ x ] ], off, rsz[ x ] ) ) {
-          loc_writeback( accdb, line[ who[ x ] ], cidx[ who[ x ] ], off );
+          loc_writeback( accdb, line[ who[ x ] ], cidx[ who[ x ] ], off, rsz[ x ] );
         }
         off += rsz[ x ];
       }
@@ -3019,7 +3022,10 @@ background_compact( fd_accdb_t * accdb,
       /* L first: a reader that promotes after the move installs the new
          offset; one that promoted before it holds the old one, which
          the accmeta CAS below moves */
-      if( live_slot[ i ] ) live |= loc_compact_move( live_slot[ i ], src, live_dst[ i ] );
+      if( live_slot[ i ] && loc_compact_move( live_slot[ i ], src, live_dst[ i ] ) ) {
+        live = 1;
+        fd_accdb_loc_set_pages( accdb->loc, live_slot[ i ], live_dst[ i ], live_sz[ i ] );
+      }
       if( live_accmeta[ i ] ) {
         ulong new_packed = ( live_packed[ i ] & ~FD_ACCDB_OFF_MASK ) | ( live_dst[ i ] & FD_ACCDB_OFF_MASK );
 #if FD_HAS_RACESAN
@@ -4371,6 +4377,7 @@ rescan:
     ulong old_sz = rec_sz( hdr.size );
     if( !mine ) {
       if( FD_UNLIKELY( FD_ATOMIC_CAS( s, w, fd_accdb_loc_slot_with( w, file_off ) )!=w ) ) goto rescan;
+      fd_accdb_loc_set_pages( loc, s, file_off, entry_sz );
       mine = s;
       *used_added += entry_sz;
     } else {
@@ -4388,6 +4395,7 @@ rescan:
 
   mine = fd_accdb_loc_insert( loc, key, file_off );
   if( FD_UNLIKELY( !mine ) ) FD_LOG_ERR(( "accounts database location table is full during snapshot loading, increase [accounts.max_accounts], current value is %lu", accdb->shmem->max_accounts ));
+  fd_accdb_loc_set_pages( loc, mine, file_off, entry_sz );
   FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_used, 1UL );
   *used_added += entry_sz;
   goto rescan;
