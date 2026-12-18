@@ -235,7 +235,7 @@ test_avx_compress8_xof2048_seq( void ) {
 
 #endif /* FD_HAS_AVX */
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 
 static void
 test_avx512_compress16_fast( void ) {
@@ -339,7 +339,7 @@ test_avx512_compress16_xof2048_seq( void ) {
   }
 }
 
-#endif /* FD_HAS_AVX512 */
+#endif /* FD_HAS_AVX512_BASE */
 
 /* Run through random preimage tests */
 
@@ -730,7 +730,7 @@ bench_fini_2048_xn( void ) {
   }
 }
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
 
 static void
 bench_avx512_compress16_fast( void ) {
@@ -1082,7 +1082,7 @@ static struct test_fn const tests[] = {
   { "fini_2048_xn pair", test_fini_2048_xn_pair },
   { "fini_2048_xn",     test_fini_2048_xn },
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
   { "test avx512_compress16_fast",         test_avx512_compress16_fast },
   { "test avx512_compress16",              test_avx512_compress16 },
   { "test avx512_compress16_xof2048_para", test_avx512_compress16_xof2048_para },
@@ -1100,7 +1100,7 @@ static struct test_fn const tests[] = {
   { "bench incremental xof 2048",   bench_incremental_xof_2048 },
   { "bench fini_2048_xn",           bench_fini_2048_xn },
   { "bench alpenglow rewards",      bench_alpenglow_rewards },
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512_BASE
   { "bench avx512_compress16_fast", bench_avx512_compress16_fast },
   { "bench avx512_compress16",      bench_avx512_compress16 },
   { "bench avx512_lthash",          bench_avx512_lthash },
