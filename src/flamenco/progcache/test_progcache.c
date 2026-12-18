@@ -749,10 +749,20 @@ FD_UNIT_TEST( housekeeping ) {
   xid = test_root( join, xid ); /* detach everything */
   FD_TEST( fd_progcache_class_free_cnt( shmem, 0UL )==0UL );
 
+  /* Fill the smallest pool with reclaimable records. */
+  ulong top = FD_PROGCACHE_CACHE_CLASS_CNT-1UL;
+  for( ulong i=0UL; i<shmem->cache.class_max[ top ]; i++ ) {
+    fd_progcache_rec_t * rec = fd_progcache_rec_acquire( join, FD_PROGCACHE_CACHE_SLOT_TOP_SZ );
+    FD_TEST( rec );
+    rec->state = FD_PROGCACHE_REC_LIVE;
+    fd_progcache_rec_close( env->progcache, rec );
+  }
+
   ulong evicts0 = env->progcache->metrics->evict_cnt;
   for( ulong round=1UL; round<=3UL; round++ ) {
     for( ulong c=0UL; c<FD_PROGCACHE_CACHE_CLASS_CNT; c++ ) fd_progcache_housekeeping( join, NULL );
     FD_TEST( fd_progcache_class_free_cnt( shmem, 0UL )==fd_ulong_min( round, 2UL ) );
+    FD_TEST( fd_progcache_class_free_cnt( shmem, top )==1UL );
   }
   FD_TEST( env->progcache->metrics->evict_cnt==evicts0 );
 
@@ -941,6 +951,8 @@ FD_UNIT_TEST( cache_provision ) {
   ulong min_sz = fd_progcache_shmem_min_sz( txn_max );
   check_provision( txn_max, min_sz );
   ulong sc[ FD_PROGCACHE_CACHE_CLASS_CNT ];
+  FD_TEST( fd_progcache_setup_slots( txn_max, 512UL<<20, sc ) );
+  FD_TEST( sc[4]>=22UL && sc[5]>=6UL );
   FD_TEST( !fd_progcache_setup_slots( txn_max, min_sz-1UL, sc ) );
   FD_TEST(  fd_progcache_setup_slots( txn_max, min_sz,     sc ) );
   for( ulong c=0UL; c<FD_PROGCACHE_CACHE_CLASS_CNT; c++ ) {

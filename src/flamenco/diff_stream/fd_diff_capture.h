@@ -34,7 +34,7 @@ struct fd_diff_capture {
 
 extern __thread struct fd_diff_capture * fd_diff_capture;
 
-void fd_diff_capture_txn( fd_bank_t const * bank, fd_accdb_t * db, fd_txn_out_t const * out, ulong txn_index );
+void fd_diff_capture_txn( fd_bank_t const * bank, fd_runtime_t * rt, fd_txn_out_t const * out, ulong txn_index );
 /* Returns unchanged chunks relative to the acquired line, zero for a full copy. */
 uint fd_diff_capture_account( fd_bank_t const * bank, fd_accdb_t * db, uchar const key[32], fd_acc_t const * acc,
                               ulong txn_index, int is_block_write );

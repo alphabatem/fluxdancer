@@ -32,6 +32,9 @@ FD_NATIVE_FEATURES:=FD_HAS_SHANI:__SHA__ FD_HAS_INT128:__SIZEOF_INT128__ FD_HAS_
 # GCC < 10 does not fully support AVX512
 ifeq ($(and $(FD_IS_GNU),$(if $(FD_USING_CLANG),,1),$(filter 0 1 2 3 4 5 6 7 8 9,$(FD_COMPILER_MAJOR_VERSION))),)
 FD_NATIVE_FEATURES+=FD_HAS_AVX512:__AVX512IFMA__
+ifneq ($(and $(call native-def,__AVX2__),$(call native-def,__AVX512BW__),$(call native-def,__AVX512DQ__),$(call native-def,__AVX512VL__)),)
+FD_NATIVE_FEATURES+=FD_HAS_AVX512_BASE:__AVX512F__
+endif
 endif
 FD_NATIVE_HAS:=$(foreach f,$(FD_NATIVE_FEATURES),$(if $(call native-def,$(lastword $(subst :, ,$(f)))),$(firstword $(subst :, ,$(f)))))
 ifeq ($(call native-val,__riscv_xlen),64)

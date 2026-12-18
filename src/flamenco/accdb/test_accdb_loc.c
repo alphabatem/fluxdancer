@@ -51,7 +51,7 @@ static ulong
 lookup_bkts( fd_accdb_loc_t const * loc,
              fd_accdb_loc_key_t     key ) {
   ulong n = 2UL, x = key.bkt[0];
-  while( loc->bkt[ x*FD_ACCDB_LOC_BKT_WORDS ] ) { x = fd_accdb_loc_next( loc, x ); n += (ulong)( x!=key.bkt[1] ); }
+  while( (uint)loc->bkt[ x*FD_ACCDB_LOC_BKT_WORDS ] ) { x = fd_accdb_loc_next( loc, x ); n += (ulong)( x!=key.bkt[1] ); }
   return n;
 }
 
@@ -91,11 +91,20 @@ test_basic( void ) {
   fd_accdb_loc_t loc[1]; loc_new( loc, n, 1234UL );
   FD_TEST( fd_accdb_loc_enabled( loc ) );
 
-  for( ulong i=0UL; i<n; i++ ) FD_TEST( fd_accdb_loc_insert( loc, lkey( loc, i ), i+1UL ) );
+  for( ulong i=0UL; i<n; i++ ) {
+    ulong * s = fd_accdb_loc_insert( loc, lkey( loc, i ), i+1UL );
+    FD_TEST( s );
+    fd_accdb_loc_set_pages( loc, s, i+1UL, 4096UL*(1UL+i%5UL) - ((i+1UL)&4095UL) );
+  }
   ulong walked = walked_cnt( loc );
 
   ulong cand = 0UL;
-  for( ulong i=0UL; i<n; i++ ) FD_TEST( find( loc, i, &cand ) );
+  for( ulong i=0UL; i<n; i++ ) {
+    ulong * s = find( loc, i, &cand );
+    FD_TEST( s && fd_accdb_loc_ra_sz( loc, s, 128UL )==128UL );
+    ulong sz = fd_accdb_loc_ra_sz( loc, s, 4096UL );
+    FD_TEST( ((i+sz)>>12)-((i+1UL)>>12)==fd_ulong_min( i%5UL, 3UL ) );
+  }
   ulong fp = 0UL;
   for( ulong i=n; i<2UL*n; i++ ) FD_TEST( !find( loc, i, &fp ) );
   FD_LOG_NOTICE(( "fill: walked %lu, present %.4f candidates, absent %.2e", walked, (double)cand/(double)n, (double)fp/(double)n ));
@@ -219,7 +228,9 @@ cc_writer( void * arg ) {
       ulong key = i + (iter&1UL)*cc_n;        /* alternate between two key spaces */
       ulong nkey = i + ((iter+1UL)&1UL)*cc_n;
       fd_accdb_loc_free( cc_loc, lkey( cc_loc, key ), find( cc_loc, key, NULL ) );
-      FD_TEST( fd_accdb_loc_insert( cc_loc, lkey( cc_loc, nkey ), nkey+1UL ) );
+      ulong * s = fd_accdb_loc_insert( cc_loc, lkey( cc_loc, nkey ), nkey+1UL );
+      FD_TEST( s );
+      fd_accdb_loc_set_pages( cc_loc, s, nkey+1UL, 165UL );
     }
     iter++;
   }
@@ -261,7 +272,7 @@ test_concurrent( void ) {
     fd_accdb_loc_key_t k = lkey( cc_loc, fd_accdb_loc_slot_off( w )-1UL );
     for( ulong x=k.bkt[0]; x!=b; x=fd_accdb_loc_next( cc_loc, x ) ) want[ x ]++;
   }
-  for( ulong b=0UL; b<cc_loc->bkt_cnt; b++ ) FD_TEST( cc_loc->bkt[ b*FD_ACCDB_LOC_BKT_WORDS ]==want[ b ] );
+  for( ulong b=0UL; b<cc_loc->bkt_cnt; b++ ) FD_TEST( (uint)cc_loc->bkt[ b*FD_ACCDB_LOC_BKT_WORDS ]==want[ b ] );
   free( want );
   free( cc_loc->bkt );
 }

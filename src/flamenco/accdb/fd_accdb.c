@@ -1401,14 +1401,16 @@ static inline void
 loc_writeback( fd_accdb_t *                  accdb,
                fd_accdb_cache_line_t const * line,
                uint                          cidx,
-               ulong                         off ) {
+               ulong                         off,
+               ulong                         sz ) {
   if( FD_LIKELY( !loc_on( accdb ) ) ) return;
   uint idx = FD_VOLATILE_CONST( line->slot_idx );
   if( FD_LIKELY( idx==UINT_MAX || (ulong)idx>=fd_accdb_loc_slot_cnt( accdb->loc ) ) ) return;
   ulong * slot = fd_accdb_loc_slot_at( accdb->loc, idx );
   ulong   w    = FD_VOLATILE_CONST( *slot );
   if( fd_accdb_loc_slot_dirty( w ) && fd_accdb_loc_slot_off( w )==(ulong)cidx ) {
-    FD_ATOMIC_CAS( slot, w, fd_accdb_loc_slot_with( w, off ) );   /* lost: loc_set published it */
+    if( FD_ATOMIC_CAS( slot, w, fd_accdb_loc_slot_with( w, off ) )==w )
+      fd_accdb_loc_set_pages( accdb->loc, slot, off, sz );
   }
 }
 
@@ -1576,7 +1578,8 @@ loc_set( fd_accdb_t *               accdb,
     if( FD_UNLIKELY( !slot ) ) FD_LOG_ERR(( "accounts database location table is full, increase [accounts.max_accounts], current value is %lu", accdb->shmem->max_accounts ));
     FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_used, 1UL );
   }
-  if( dirty ) {
+  if( !dirty ) fd_accdb_loc_set_pages( loc, slot, off, rec_sz( m->executable_size ) );
+  else {
     /* Bind the line to the slot, then recheck: a writeback that swapped
        the offset before it saw slot_idx left the slot DIRTY (Dekker with
        loc_writeback) */
@@ -1720,7 +1723,7 @@ loc_promote( fd_accdb_t *                 accdb,
    each with a header read (and phase 5 then reads the data).  Serial,
    that is one disk round trip per account.  Instead: key and prefetch
    every miss's buckets (memory), then readahead() every candidate
-   record, header plus the first FD_ACCDB_LOC_RA_DATA bytes of data, so
+   record, using its page count hint when available, so
    the kernel reads them in parallel; loc_acquire's header reads and
    most data reads then hit the page cache.  Candidates come from a racy
    scan: a stale one costs a wasted readahead.  A DIRTY slot names a
@@ -1736,26 +1739,33 @@ loc_readahead_key( fd_accdb_t * accdb, fd_accdb_loc_key_t key, ulong ra_sz ) {
   for( ulong * s=fd_accdb_loc_iter_init( accdb->loc, key, it ); s; s=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
     ulong w = FD_VOLATILE_CONST( *s );
     if( FD_UNLIKELY( w==FD_ACCDB_LOC_FREE || fd_accdb_loc_slot_dirty( w ) ) ) continue;
-    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), ra_sz );
+    readahead( accdb->fd, (long)fd_accdb_loc_slot_off( w ), fd_accdb_loc_ra_sz( accdb->loc, s, ra_sz ) );
     FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_readaheads, 1UL );
   }
 }
 
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
+  fd_accdb_readahead_prefix( accdb, pubkey, ULONG_MAX );
+}
+
+void
+fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap ) {
   if( !loc_on( accdb ) ) return;
   ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
-  /* R can outlive its data.  Skip hot heads and obvious hash collisions. */
+  /* A lone unrelated head cannot hide a cached copy of this key. */
   ulong ra_sz = sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA;
   uint a = FD_VOLATILE_CONST( accdb->acc_map[ idx ] );
   if( a!=UINT_MAX ) {
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
-    uint es = FD_VOLATILE_CONST( m->executable_size );
-    if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
-    if( FD_VOLATILE_CONST( m->key.pubkey[0] )!=pubkey[0] ) return;
-    ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
+    if( FD_VOLATILE_CONST( m->key.pubkey[0] )==pubkey[0] ) {
+      uint es = FD_VOLATILE_CONST( m->executable_size );
+      if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
+      ra_sz = fd_ulong_min( rec_sz( es ), 32768UL ); /* Bound submission time on replay. */
+    } else if( FD_VOLATILE_CONST( m->map.next )!=UINT_MAX ) return;
   }
-  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), ra_sz );
+  ulong limit = fd_ulong_sat_add( sizeof(fd_accdb_disk_meta_t), cap );
+  loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), fd_ulong_min( ra_sz, limit ) );
 }
 
 static void
@@ -1875,7 +1885,7 @@ line_writeback( fd_accdb_t *             accdb,
       FD_COMPILER_MFENCE();  /* the records before their offsets */
       for( ulong x=0UL; x<n; x++ ) {
         if( off_publish( accdb, &accdb->acc_pool[ line[ who[ x ] ]->acc_idx ], cidx[ who[ x ] ], off, rsz[ x ] ) ) {
-          loc_writeback( accdb, line[ who[ x ] ], cidx[ who[ x ] ], off );
+          loc_writeback( accdb, line[ who[ x ] ], cidx[ who[ x ] ], off, rsz[ x ] );
         }
         off += rsz[ x ];
       }
@@ -2870,7 +2880,7 @@ background_compact( fd_accdb_t * accdb,
   fd_accdb_shmem_metrics_t const * m = accdb->shmem->shmetrics;
   int paced = accdb->compaction_interval && compact->compacting_now &&
               fd_tickcount()-accdb->compaction_ticks<accdb->compaction_interval &&
-              FD_VOLATILE_CONST( m->compactions_requested )==m->compactions_completed+1UL;
+              FD_VOLATILE_CONST( m->compactions_requested )<=m->compactions_completed+2UL;
   if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch || paced ) ) {
     FD_COMPILER_MFENCE();
     FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
@@ -3026,7 +3036,10 @@ background_compact( fd_accdb_t * accdb,
       /* L first: a reader that promotes after the move installs the new
          offset; one that promoted before it holds the old one, which
          the accmeta CAS below moves */
-      if( live_slot[ i ] ) live |= loc_compact_move( live_slot[ i ], src, live_dst[ i ] );
+      if( live_slot[ i ] && loc_compact_move( live_slot[ i ], src, live_dst[ i ] ) ) {
+        live = 1;
+        fd_accdb_loc_set_pages( accdb->loc, live_slot[ i ], live_dst[ i ], live_sz[ i ] );
+      }
       if( live_accmeta[ i ] ) {
         ulong new_packed = ( live_packed[ i ] & ~FD_ACCDB_OFF_MASK ) | ( live_dst[ i ] & FD_ACCDB_OFF_MASK );
 #if FD_HAS_RACESAN
@@ -3347,11 +3360,16 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   // PHASE 5.
   //   Read cold accounts from disk.
 
-  /* Overlap later payloads with the first read, including hits in R. */
-  if( FD_UNLIKELY( cold_cnt>1UL && loc_on( accdb ) ) ) {
-    for( ulong k=1UL; k<cold_cnt; k++ ) {
+  /* A single readahead can cover only the start of a large record. */
+  if( FD_UNLIKELY( cold_cnt && loc_on( accdb ) ) ) {
+    ulong const chunk_sz = 1UL<<20;
+    for( ulong k=0UL; k<cold_cnt; k++ ) {
       fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ cold[ k ] ] ];
-      if( m->lamports ) readahead( accdb->fd, (long)fd_accdb_acc_offset( m ), rec_sz( m->executable_size ) );
+      ulong sz = rec_sz( m->executable_size );
+      if( !m->lamports || (!k && sz<=chunk_sz) ) continue;
+      ulong off = fd_accdb_acc_offset( m );
+      for( ulong j=0UL; j<sz; j+=chunk_sz )
+        readahead( accdb->fd, (long)(off+j), fd_ulong_min( sz-j, chunk_sz ) );
     }
   }
 
@@ -4377,6 +4395,7 @@ rescan:
     ulong old_sz = rec_sz( hdr.size );
     if( !mine ) {
       if( FD_UNLIKELY( FD_ATOMIC_CAS( s, w, fd_accdb_loc_slot_with( w, file_off ) )!=w ) ) goto rescan;
+      fd_accdb_loc_set_pages( loc, s, file_off, entry_sz );
       mine = s;
       *used_added += entry_sz;
     } else {
@@ -4394,6 +4413,7 @@ rescan:
 
   mine = fd_accdb_loc_insert( loc, key, file_off );
   if( FD_UNLIKELY( !mine ) ) FD_LOG_ERR(( "accounts database location table is full during snapshot loading, increase [accounts.max_accounts], current value is %lu", accdb->shmem->max_accounts ));
+  fd_accdb_loc_set_pages( loc, mine, file_off, entry_sz );
   FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_used, 1UL );
   *used_added += entry_sz;
   goto rescan;

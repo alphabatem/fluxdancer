@@ -48,7 +48,7 @@ test_frame( void ) {
 
 static void
 test_run_boundaries( void ) {
-  uint8_t zero[273]={0}, changed[273];
+  uint8_t zero[9217]={0}, changed[9217];
   fd_diff_update_t runs[2];
   for( size_t i=1; i<sizeof(changed)-1; i++ ) {
     memset( changed, 0xff, sizeof(changed) );

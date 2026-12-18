@@ -2535,6 +2535,17 @@ main( int     argc,
     FD_SBPF_INSTR(FD_SBPF_OP_EXIT,      0,          0, 0, 0),
   );
 
+  {
+    ulong op = fd_vm_instr( FD_SBPF_OP_STXDW, 10, 0, -8, 0 );
+    FD_TEST( test_vm_validate( FD_SBPF_V0, &op, 1, instr_ctx )==FD_VM_SUCCESS );
+    op = fd_vm_instr( FD_SBPF_OP_STXDW, 10, 11, -8, 0 );
+    FD_TEST( test_vm_validate( FD_SBPF_V0, &op, 1, instr_ctx )==FD_VM_ERR_INVALID_SRC_REG );
+    op = fd_vm_instr( FD_SBPF_OP_MOV64_IMM, 10, 0, 0, 0 );
+    FD_TEST( test_vm_validate( FD_SBPF_V0, &op, 1, instr_ctx )==FD_VM_ERR_INVALID_DST_REG );
+    op = fd_vm_instr( FD_SBPF_OP_JEQ_IMM, 0, 0, 0, 0 );
+    FD_TEST( test_vm_validate( FD_SBPF_V0, &op, 1, instr_ctx )==FD_VM_ERR_JMP_OUT_OF_BOUNDS );
+  }
+
   /* CALLX validation */
   {
     ulong vtext_callx_inv[] = {

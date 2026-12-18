@@ -7,6 +7,7 @@
 #include "fd_accdb_shmem.h"
 #include "fd_accdb_private.h"
 #include "../../util/fd_util.h"
+#include "../../util/fd_hash32.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -299,7 +300,29 @@ test_snapshot( void ) {
   ulong reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead_prefix( accdb, key, 82UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
   check_acct( accdb, root, 1UL, ver[1] );
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead( accdb, key );
+  fd_accdb_readahead_prefix( accdb, key, 82UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
+
+  /* A cold key sharing the hot key's bucket still gets a read. */
+  ulong mask = g_shmem->chain_cnt-1UL;
+  ulong hash = fd_hash32( key, g_shmem->seed );
+  uchar other[32];
+  ulong collision = 2UL;
+  for( ; collision<n; collision++ ) {
+    if( !(collision%5UL) ) continue; /* Keep the incremental keys cold. */
+    key_of( collision, other );
+    if( other[0]!=key[0] && !((fd_hash32( other, g_shmem->seed )^hash) & mask) ) break;
+  }
+  FD_TEST( collision<n );
+  fd_accdb_readahead( accdb, other );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+  check_acct( accdb, root, collision, ver[collision] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
@@ -340,7 +363,7 @@ test_snapshot( void ) {
 
   /* Keep writing so compaction relocates L records: every record moves
      at least once as its partitions fill with garbage */
-  for( ulong s=0UL; s<40UL; s++ ) {
+  for( ulong s=0UL; s<96UL; s++ ) {
     fd_accdb_fork_id_t f = fd_accdb_attach_child( accdb, inc );
     for( ulong k=0UL; k<1500UL; k++ ) {
       ulong i = fd_ulong_hash( s*7919UL+k ) % n;
@@ -352,9 +375,9 @@ test_snapshot( void ) {
     for( ulong r=0UL; r<64UL; r++ ) bg( accdb );
     inc = f;
   }
-  /* The backlog drains, leaving only the paced partition. */
+  /* Drain the backlog down to the two paced partitions. */
   fd_accdb_shmem_metrics_t const * sm = fd_accdb_shmetrics( accdb );
-  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+1UL );
+  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+2UL );
   fd_accdb_set_compaction_interval( accdb, 0L );
   bg( accdb );
   FD_TEST( sm->compactions_completed==sm->compactions_requested );

@@ -384,6 +384,10 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
 
+/* Limit the hint to the record header and up to cap data bytes. */
+void
+fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap );
+
 void
 fd_accdb_acquire_a( fd_accdb_t *          accdb,
                     fd_accdb_fork_id_t    fork_id,
@@ -722,7 +726,7 @@ void
 fd_accdb_background( fd_accdb_t * accdb,
                      int *        charge_busy );
 
-/* Minimum ticks between batches of an isolated compaction. Zero disables pacing. */
+/* Minimum ticks between batches with one or two compactions pending. Zero disables pacing. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );

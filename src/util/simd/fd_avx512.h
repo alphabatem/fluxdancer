@@ -1,7 +1,7 @@
 #ifndef HEADER_fd_src_util_simd_fd_avx512_h
 #define HEADER_fd_src_util_simd_fd_avx512_h
 
-#if FD_HAS_AVX512
+#if FD_HAS_AVX512 || FD_HAS_AVX512_BASE
 
 /* An API for writing vectorized C/C++ code using 16-wide 32-bit ints,
    16-wide 32-bit uints, 16-wide 32-bit floats, 8-wide 64-bit doubles,

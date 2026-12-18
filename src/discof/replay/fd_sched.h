@@ -2,13 +2,13 @@
 #define HEADER_fd_src_discof_replay_fd_sched_h
 
 #include "fd_rdisp.h"
+#include "fd_execrp.h"
 #include "../../flamenco/alpenglow/fd_block_marker.h"
 #include "../../disco/fd_txn_p.h"
 #include "../../disco/store/fd_store.h" /* for fd_store_fec_t */
 #include "../../flamenco/accdb/fd_accdb.h"
 #include "../../disco/fd_clock_tile.h"
 #include "../../ballet/lthash/fd_lthash.h"
-#include "../../ballet/ed25519/fd_ed25519_verifier.h"
 
 /* fd_sched schedules replay work across a fork tree.  It uses fd_rdisp
    to order conflicting transactions and adds fork-aware lane
@@ -239,9 +239,8 @@ typedef struct fd_sched_txn_exec fd_sched_txn_exec_t;
 /* A sigverify task takes up to FD_SCHED_SIGVERIFY_SIG_PARA consecutive
    transactions of one block, whose signatures fill the group the exec
    tile verifies together; a transaction with more signatures than a
-   group goes alone.  Every transaction carries a signature, so a group
-   holds at most FD_ED25519_VERIFIER_GROUP transactions. */
-#define FD_SCHED_SIGVERIFY_SIG_PARA FD_ED25519_VERIFIER_GROUP
+   group goes alone. */
+#define FD_SCHED_SIGVERIFY_SIG_PARA FD_EXECRP_SIGVERIFY_SIG_PARA
 struct fd_sched_txn_sigverify {
   ulong bank_idx;
   ulong exec_idx;
@@ -697,9 +696,7 @@ fd_sched_set_lthash_speculation( fd_sched_t * sched, int enabled );
 
 /* fd_sched_set_sigverify_group sets the signature count a sigverify
    task collects before it goes out, in [1,FD_SCHED_SIGVERIFY_SIG_PARA],
-   FD_ED25519_VERIFIER_GROUP by default.  This is intended for
-   tests that want a specific grouping.  Production call sites should
-   leave the default. */
+   FD_ED25519_VERIFIER_GROUP by default. */
 void
 fd_sched_set_sigverify_group( fd_sched_t * sched, ulong sigverify_group );
 

@@ -67,7 +67,7 @@
 
 #define FD_ACCDB_LOC_ALIGN       (128UL)
 #define FD_ACCDB_LOC_BKT_WORDS   (16UL)
-#define FD_ACCDB_LOC_BKT_SLOTS   (15UL)  /* word 0 is the overflow count */
+#define FD_ACCDB_LOC_BKT_SLOTS   (15UL)  /* word 0: low 32 overflow count, high 32 page hints */
 #define FD_ACCDB_LOC_WALK_MAX    (4096UL) /* longer: the table is overfull */
 
 #define FD_ACCDB_LOC_TAG_BITS  (17UL)
@@ -291,7 +291,7 @@ fd_accdb_loc_iter_next( fd_accdb_loc_t const * loc,
       it->walk = 0UL;
     }
     /* Walk: continue past cur only if a walked entry passed it */
-    if( FD_LIKELY( !FD_VOLATILE_CONST( fd_accdb_loc_bkt( loc, it->cur )[0] ) ) ) return NULL;
+    if( FD_LIKELY( !(uint)FD_VOLATILE_CONST( fd_accdb_loc_bkt( loc, it->cur )[0] ) ) ) return NULL;
     if( FD_UNLIKELY( it->walk>=FD_ACCDB_LOC_WALK_MAX ) ) return NULL;
     it->cur = fd_accdb_loc_next( loc, it->cur );
     it->walk++;
@@ -376,6 +376,28 @@ fd_accdb_loc_slot_bkt( fd_accdb_loc_t const * loc,
   return (ulong)( slot - loc->bkt )/FD_ACCDB_LOC_BKT_WORDS;
 }
 
+/* Two bits per slot count additional 4 KiB pages, capped at three.
+   XOR makes zero the default two-page read. Hints may race a move. */
+static inline void
+fd_accdb_loc_set_pages( fd_accdb_loc_t const * loc, ulong * slot, ulong off, ulong sz ) {
+  ulong * b     = fd_accdb_loc_bkt( loc, fd_accdb_loc_slot_bkt( loc, slot ) );
+  ulong   shift = 32UL + 2UL*(ulong)(slot-b);
+  ulong   hint  = sz ? (fd_ulong_min( ((off&4095UL)+sz-1UL)>>12, 3UL ) ^ 1UL) : 0UL;
+  for(;;) {
+    ulong w    = FD_VOLATILE_CONST( *b );
+    ulong next = (w & ~(3UL<<shift)) | (hint<<shift);
+    if( w==next || FD_ATOMIC_CAS( b, w, next )==w ) return;
+  }
+}
+
+static inline ulong
+fd_accdb_loc_ra_sz( fd_accdb_loc_t const * loc, ulong const * slot, ulong sz ) {
+  if( sz!=4096UL ) return sz;
+  ulong const * b = fd_accdb_loc_bkt( loc, fd_accdb_loc_slot_bkt( loc, slot ) );
+  ulong hint = (FD_VOLATILE_CONST( *b ) >> (32UL+2UL*(ulong)(slot-b))) & 3UL;
+  return ((hint^1UL)<<12)+1UL;
+}
+
 /* fd_accdb_loc_free frees a slot its caller owns (claimed BUSY, or a
    LIVE slot of a key the caller alone may remove).  key is the slot's
    key: a walked slot (not in b0 or b1) lowers the counts on [b0,its
@@ -385,6 +407,7 @@ static inline void
 fd_accdb_loc_free( fd_accdb_loc_t const * loc,
                    fd_accdb_loc_key_t     key,
                    ulong *                slot ) {
+  fd_accdb_loc_set_pages( loc, slot, 0UL, 0UL );
   FD_COMPILER_MFENCE();
   FD_VOLATILE( *slot ) = FD_ACCDB_LOC_FREE;
   FD_COMPILER_MFENCE();

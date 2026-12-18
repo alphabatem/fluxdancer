@@ -139,6 +139,38 @@ cc -O3 -std=c11 "$src/fd_diff_stream.c" "$src/test_diff_stream.c" -o build/test_
 The [native test suite](src/flamenco/diff_stream/Local.mk) also covers
 replay, journal capture and transaction encoding.
 
+## Benchmark compute-heavy replay
+
+The SVM test harness uses file descriptor 123457. If `ulimit -Sn` is
+123457 or lower, run `ulimit -Sn 131072` before the benchmark.
+
+```sh
+make -j4 MACHINE=native BUILDDIR=peak bench_diff_peak
+for calls in 2650 3000 3500 3540; do
+  build/peak/unit-test/bench_diff_peak --calls "$calls"
+done
+build/peak/unit-test/bench_diff_peak --txns 900 --calls 3451
+build/peak/unit-test/bench_diff_peak --txns 900 --calls 3451 --signer-cache
+build/peak/unit-test/bench_diff_peak --txns 2277 --transfers 1497 --calls 3357 --signer-cache
+```
+
+Each run verifies and executes one signed bank against warm accounts.
+`--txns` defaults to 600 and supports up to 2,304 transactions. The total
+includes `--transfers` system transfers, each with a distinct sender and
+recipient. The remaining transactions each write a byte to a buffer and
+share the sBPF calls evenly. Allow one to six calls per buffer write on
+average and at least one buffer write per bank.
+
+The last example combines 780 buffer writes with 1,497 transfers. It
+checks that the temporary v3 journal contains 6,833 records and verifies
+both balances for each transfer outside the timed region.
+
+Verification uses the replay verifier and its native group size. The fixture
+reuses eight signers for the buffer writes, so the signer cache is off by
+default. Use `--signer-cache` to measure reuse and compare `signer_hits`.
+Compare thread CPU time on the same core. The test excludes shred ingestion, parallel
+dispatch, disk reads, bank finalization and RabbitMQ.
+
 ## Upstream and license
 
 Fluxdancer builds on [Firedancer](https://docs.firedancer.io/).

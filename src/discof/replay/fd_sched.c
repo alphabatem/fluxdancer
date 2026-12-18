@@ -643,7 +643,7 @@ struct fd_sched {
   uint                  bypass_alut_resolution:1; /* Test/fuzz: skip ALUT resolution (no accdb). */
   uint                  cert_dispatch:1;          /* Set if footer certs can go out as tasks ahead of BLOCK_END.  Off when replay verifies them all at block end. */
   uint                  lthash_speculate:1;
-  ulong                 sigverify_group; /* Signature count a sigverify task collects, FD_ED25519_VERIFIER_GROUP in production */
+  ulong                 sigverify_group; /* Signature count a sigverify task collects */
   long                  txn_in_flight_last_tick;
   long                  next_ready_last_tick;
   ulong                 next_ready_last_bank_idx;
@@ -4565,6 +4565,11 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
       fd_slot_hashes_t slot_hashes_view[1];
       if( FD_LIKELY( have_slot_hashes &&
                      fd_sysvar_slot_hashes_view( slot_hashes_view, slot_hashes_buf, slot_hashes_sz ) ) ) {
+        /* Start cold table reads together before resolving them in order. */
+        if( txn->addr_table_lookup_cnt>1U ) {
+          fd_txn_acct_addr_lut_t const * luts = fd_txn_get_address_tables_const( txn );
+          for( ulong i=0UL; i<txn->addr_table_lookup_cnt; i++ ) fd_accdb_readahead( alut_ctx->accdb, payload+luts[i].addr_off );
+        }
         serializing = !!fd_runtime_load_txn_address_lookup_tables( txn, payload, alut_ctx->accdb, alut_ctx->fork_id, alut_ctx->els, slot_hashes_view, sched->aluts );
         sched->metrics->alut_success_cnt += (uint)!serializing;
       } else {
@@ -4604,11 +4609,17 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
     block->add_owed_cnt                        += (uint)first_write_cnt;
   }
   if( FD_LIKELY( block_owns_lane_map( sched, block ) ) ) {
+    fd_accdb_t * accdb = sched->bypass_alut_resolution ? NULL : alut_ctx->accdb;
     for( ulong iter = fd_rdisp_neww_iter_init( neww ); !fd_rdisp_neww_iter_done( iter ); iter=fd_rdisp_neww_iter_next( neww, iter ) ) {
       fd_acct_addr_t const * acct = get_acct( txn, imms, alts, (ushort)iter );
       FD_TEST( acct );
-      if( !sched->bypass_alut_resolution && alut_ctx->accdb ) fd_accdb_readahead( alut_ctx->accdb, acct->b );
+      if( accdb ) fd_accdb_readahead( accdb, acct->b );
       lthash_entry_new_write_observed( sched, block, acct, FD_SCHED_LTHASH_REF( block->txn_parsed_cnt, iter ) );
+    }
+    /* Overlap cold reads even when a shared writer serializes execution. */
+    if( accdb ) {
+      for( ulong i=imm_cnt-txn->readonly_unsigned_cnt; i<imm_cnt; i++ ) fd_accdb_readahead( accdb, imms[i].b );
+      for( ulong i=txn->addr_table_adtl_writable_cnt; i<alt_cnt; i++ ) fd_accdb_readahead( accdb, alts[i].b );
     }
   }
 
@@ -4696,7 +4707,7 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
 /* Build a sigverify task out of the queued transactions in parse order
    and dispatch it to exec_tile_idx.  Transactions join the task while
    their signatures fit in a group of sched->sigverify_group; a
-   transaction with more signatures than a group goes alone.  A task
+   transaction with more signatures than a group goes alone.  A SIMD task
    short of a group waits for more transactions, unless none can come
    (the block is fully ingested) or nothing of the block is in flight
    to wait on.  Returns whether a task was dispatched. */
@@ -4717,7 +4728,7 @@ dispatch_sigverify( fd_sched_t * sched, fd_sched_block_t * block, ulong bank_idx
     txn_idx = sched->txn_info_pool[ txn_idx ].next_idx;
     if( FD_LIKELY( sig_cnt>=group ) ) break;
   }
-  if( FD_UNLIKELY( cnt==queued_cnt && sig_cnt<group && !block->fec_eos && block_in_flight_cnt( block ) ) ) return 0;
+  if( FD_UNLIKELY( FD_ED25519_VERIFIER_GROUP>1UL && cnt==queued_cnt && sig_cnt<group && !block->fec_eos && block_in_flight_cnt( block ) ) ) return 0;
   FD_TEST( cnt && cnt<=FD_SCHED_SIGVERIFY_SIG_PARA );
 
   out->task_type = FD_SCHED_TT_TXN_SIGVERIFY;

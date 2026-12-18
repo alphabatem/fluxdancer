@@ -136,7 +136,7 @@ check_feed( void ) {
 }
 
 static void
-check_sparse_commit( ulong len, uint mask ) {
+check_sparse_commit( fd_runtime_t * rt, ulong len, uint mask ) {
   static uchar expected[ 4264853UL ];
   static fd_txn_out_t out;
   uint prev = UINT_MAX;
@@ -173,7 +173,7 @@ check_sparse_commit( ulong len, uint mask ) {
     }
     out.accounts.account[0] = &a;
     out.accounts.is_bundle = i==3;
-    fd_diff_capture_txn( &bank, db, &out, (ulong)i );
+    fd_diff_capture_txn( &bank, rt, &out, (ulong)i );
     uint clean = i==1 ? (mask>>1)&~3U : i==2 ? mask : 0U;
     FD_TEST( a._clean_chunks==(intra ? clean : 0U) );
     if( i==3 ) a.data[90000] = 3;
@@ -222,8 +222,8 @@ main( int argc, char ** argv ) {
   branch( bank.accdb_fork_id, 100004, 4 );
   pthread_t thread;
   FD_TEST( !pthread_create( &thread, NULL, other_lane, NULL ) && !pthread_join( thread, NULL ) );
-  check_sparse_commit( (1UL<<20)-3UL, UINT_MAX );
-  check_sparse_commit( 4264853UL, 0x1FFFFU );
+  check_sparse_commit( mini->runtime, (1UL<<20)-3UL, UINT_MAX );
+  check_sparse_commit( mini->runtime, 4264853UL, 0x1FFFFU );
   branch( common, 100004, 1 );
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );

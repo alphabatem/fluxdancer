@@ -144,9 +144,9 @@ fd_vm_validate( fd_vm_t const * vm ) {
      validation criteria. */
 
 # define FD_VALID               ((uchar)0)  /* Valid opcode */
-# define FD_CHECK_JMP           ((uchar)1)  /* Validation should check that the instruction is a valid jump */
+# define FD_CHECK_ST            ((uchar)1)  /* Store permits r10 as a destination */
 # define FD_CHECK_END           ((uchar)2)  /* Validation should check that the instruction is a valid endianness conversion */
-# define FD_CHECK_ST            ((uchar)3)  /* Validation should check that the instruction is a valid store */
+# define FD_CHECK_JMP           ((uchar)3)  /* Validation should check that the instruction is a valid jump */
 # define FD_CHECK_LDQ           ((uchar)4)  /* Validation should check that the instruction is a valid load-quad */
 # define FD_CHECK_DIV           ((uchar)5)  /* Validation should check that the instruction is a valid division by immediate */
 # define FD_CHECK_SH32          ((uchar)6)  /* Validation should check that the immediate is a valid 32-bit shift exponent */
@@ -362,24 +362,13 @@ fd_vm_validate( fd_vm_t const * vm ) {
     fd_sbpf_instr_t instr = fd_sbpf_instr( text[i] );
 
     uchar validation_code = validation_map[ instr.opcode.raw ];
-    switch( validation_code ) {
-
-    case FD_VALID: break;
-
-    /* Store ops are special because they allow dreg==r10.
-       We use a special validation_code, used later in the
-       "Check registers" section.
-       But there's nothing to do at this time. */
-    case FD_CHECK_ST: break;
-
-    case FD_CHECK_JMP: {
+    /* Keep jumps, ordinary ops and stores out of the indirect branch. */
+    if( validation_code==FD_CHECK_JMP ) {
       long jmp_dst = (long)i + (long)instr.offset + 1L;
       if( FD_UNLIKELY( (jmp_dst<0) | (jmp_dst>=(long)text_cnt)                          ) ) return FD_VM_ERR_JMP_OUT_OF_BOUNDS;
 
       if( FD_UNLIKELY( fd_sbpf_instr( text[ jmp_dst ] ).opcode.raw==FD_SBPF_OP_ADDL_IMM ) ) return FD_VM_ERR_JMP_TO_ADDL_IMM;
-      break;
-    }
-
+    } else if( FD_UNLIKELY( validation_code!=FD_VALID && validation_code!=FD_CHECK_ST ) ) switch( validation_code ) {
     case FD_CHECK_END: {
       if( FD_UNLIKELY( !((instr.imm==16) | (instr.imm==32) | (instr.imm==64)) ) ) return FD_VM_ERR_INVALID_END_IMM;
       break;
