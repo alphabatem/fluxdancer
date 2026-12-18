@@ -1240,6 +1240,7 @@ static inline void
 line_seq_open( fd_accdb_cache_line_t * line ) {
   FD_VOLATILE( line->seq ) = ( line->seq+1UL )|1UL;
   FD_COMPILER_MFENCE();  /* the odd seq before any byte we write */
+  line->staged_cidx = FD_ACCDB_ACC_CIDX_INVAL;
 }
 
 static inline void
@@ -3189,6 +3190,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     }
   }
 
+  int large_overwrite = 0;
   for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
     uint a = acc[ i ];
 #if FD_TMPL_USE_HANDHOLDING
@@ -3199,6 +3201,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     acc[ i ] = a;
 
     ulong cls = a!=UINT_MAX ? fd_accdb_cache_class( FD_ACCDB_SIZE_DATA( accdb->acc_pool[ a ].executable_size ) ) : 0UL;
+    if( FD_UNLIKELY( cls==FD_ACCDB_CACHE_CLASS_CNT-1UL && writable[ i ] && fork->shmem->generation==accdb->acc_pool[ a ].key.generation ) ) large_overwrite = 1;
     if( FD_LIKELY( writable[ i ] ) ) accdb->metrics->writable_accounts_acquired_per_class[ cls ]++;
     else                             accdb->metrics->accounts_acquired_per_class[ cls ]++;
   }
@@ -3252,7 +3255,9 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   //   holding anything.
 
   uint staging[ FD_ACCDB_MAX_ACQUIRE_CNT ];
-  for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
+  /* Match release order on repeated large writes. The stash is LIFO. */
+  for( ulong k=0UL; k<pubkeys_cnt; k++ ) {
+    ulong i = large_overwrite ? pubkeys_cnt-1UL-k : k;
     if( FD_UNLIKELY( writable[ i ] ) ) staging[ i ] = line_alloc( accdb, FD_ACCDB_CACHE_CLASS_CNT-1UL );
   }
 
@@ -3431,7 +3436,9 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     if( FD_LIKELY( !writable[ i ] ) ) {
       out->data = (uchar *)( l+1UL );
     } else {
-      out->data = (uchar *)( line_at( accdb, staging[ i ] )+1UL );
+      fd_accdb_cache_line_t * stage = line_at( accdb, staging[ i ] );
+      out->data = (uchar *)( stage+1UL );
+      if( FD_UNLIKELY( l->staged_cidx==staging[ i ] && l->staged_seq==stage->seq ) ) continue;
       fd_memcpy( out->data, l+1UL, out->data_len );
       accdb->metrics->bytes_copied += out->data_len;
     }
@@ -3639,6 +3646,10 @@ release_inner( fd_accdb_t * accdb,
         line_seq_open( L );
         fd_memcpy( L->owner, a->owner, 32UL );
         copied = copy_overwrite( (uchar *)( L+1UL ), (uchar const *)( line_at( accdb, s )+1UL ), a->data_len, a->_clean_chunks );
+        if( FD_UNLIKELY( c==FD_ACCDB_CACHE_CLASS_CNT-1UL ) ) {
+          L->staged_cidx = s;
+          L->staged_seq  = line_at( accdb, s )->seq+2UL; /* owned lines reopen from odd to odd */
+        }
         line_seq_close( L );
         line_free( accdb, s );
       } else {

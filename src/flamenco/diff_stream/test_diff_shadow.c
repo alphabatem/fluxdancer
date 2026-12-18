@@ -116,6 +116,17 @@ check_sparse_commit( ulong len, uint mask ) {
   out.accounts.is_writable[0] = out.accounts.account_acquired[0] = out.accounts.touched[0] = 1;
   memcpy( out.accounts.keys[0].uc, key, 32 );
   for( int i=0; i<=5; i++ ) {
+    if( i==3 ) {
+      uchar const missing[32] = { 0x9D };
+      uchar const * keys[2] = { missing, key };
+      int writable[2] = { 1, 1 };
+      fd_acc_t discard[2];
+      ulong copied = fd_accdb_metrics( db )->bytes_copied;
+      fd_accdb_acquire( db, bank.accdb_fork_id, 2UL, keys, writable, discard );
+      if( intra && len>(1UL<<20) ) FD_TEST( fd_accdb_metrics( db )->bytes_copied==copied );
+      discard[1].data[90000] ^= 1;
+      fd_accdb_release( db, 2UL, discard );
+    }
     fd_acc_t a = fd_accdb_write_one( db, bank.accdb_fork_id, key );
     FD_TEST( !a._clean_chunks );
     if( i ) FD_TEST( a.data_len==len-(ulong)(i==5) && !memcmp( a.data, expected, a.data_len ) );

@@ -425,7 +425,9 @@ struct fd_accdb_cache_line {
   ulong seq;
   uchar state;
   uchar hot;      /* CLOCK hint: set by hits (only if clear), spent by the sweep */
-  uchar _pad1[ 14 ];
+  uchar _pad1[ 2 ];
+  uint  staged_cidx;
+  ulong staged_seq; /* next take of a staging line holding these bytes */
   uchar owner[ 32UL ];
 };
 
