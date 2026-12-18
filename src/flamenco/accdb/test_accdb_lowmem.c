@@ -317,6 +317,15 @@ test_snapshot( void ) {
     for( ulong k=0UL; k<cnt; k++ ) ver[ idx[ k ] ] = 2UL;
   }
   fd_accdb_snapshot_load_end( accdb );
+  uchar pk[4][32];
+  uchar const * keys[] = { pk[0], pk[1], pk[2], pk[3] };
+  key_of( 5UL, pk[0] ); key_of( 2UL, pk[1] ); key_of( 6UL, pk[2] ); key_of( n, pk[3] );
+  ulong common = val_len( 2UL, 0UL ) + val_len( 6UL, 1UL );
+  ulong live = g_shmem->acc_live;
+  FD_TEST( !fd_accdb_data_len_sum( accdb, root, 0UL, NULL ) );
+  FD_TEST( fd_accdb_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
+  FD_TEST( fd_accdb_data_len_sum( accdb, inc,  4UL, keys )==common+val_len( 5UL, 2UL ) );
+  FD_TEST( g_shmem->acc_live==live );
   ulong hint0 = fd_accdb_shmetrics( accdb )->loc_root_hint_hit;
   fd_accdb_advance_root( accdb, inc );
   bg( accdb );

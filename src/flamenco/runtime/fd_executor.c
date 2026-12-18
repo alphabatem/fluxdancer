@@ -1313,12 +1313,14 @@ fd_executor_txn_will_fail( fd_runtime_t *       runtime,
   }
 
   /* Then, validate the loaded accounts data size limit */
-  ulong loaded_sz = fee_payer_dlen;
+  uchar const * keys[ MAX_TX_ACCOUNT_LOCKS ];
+  ulong cnt = 0UL;
   for( ushort i=1; i<txn_out->accounts.cnt; i++ ) {
     if( FD_LIKELY( !fd_pubkey_eq( &txn_out->accounts.keys[ i ], &fd_sysvar_instructions_id ) ) ) {
-      loaded_sz += fd_accdb_data_len( accdb, fork_id, txn_out->accounts.keys[ i ].uc );
+      keys[ cnt++ ] = txn_out->accounts.keys[ i ].uc;
     }
   }
+  ulong loaded_sz = fee_payer_dlen + fd_accdb_data_len_sum( accdb, fork_id, cnt, keys );
   *out_loaded_sz = loaded_sz;
   return loaded_sz>txn_out->details.compute_budget.loaded_accounts_data_size_limit &&
          !fd_sysvar_instructions_offsets_overflow( TXN( txn_in->txn ) );

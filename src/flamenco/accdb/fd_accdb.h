@@ -566,6 +566,13 @@ fd_accdb_data_len( fd_accdb_t *       accdb,
                    fd_accdb_fork_id_t fork_id,
                    uchar const *      pubkey );
 
+/* Sum fd_accdb_data_len for up to one transaction's account keys. */
+ulong
+fd_accdb_data_len_sum( fd_accdb_t *          accdb,
+                       fd_accdb_fork_id_t    fork_id,
+                       ulong                 cnt,
+                       uchar const * const * pubkeys );
+
 /* fd_accdb_reset clears in-memory index state and re-establishes pool
    joins.  Generation and request/completion counters are preserved.
    The on-disk file is not truncated.
