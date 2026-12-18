@@ -4619,6 +4619,7 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
     /* Overlap cold reads even when a shared writer serializes execution. */
     if( accdb ) {
       for( ulong i=imm_cnt-txn->readonly_unsigned_cnt; i<imm_cnt; i++ ) fd_accdb_readahead( accdb, imms[i].b );
+      for( ulong i=txn->addr_table_adtl_writable_cnt; i<alt_cnt; i++ ) fd_accdb_readahead( accdb, alts[i].b );
     }
   }
 
