@@ -451,6 +451,12 @@ privileged_init( fd_topo_t const *      topo,
 }
 
 static void
+wait_for_load( double tick_per_ns ) {
+  ulong timer = 0UL;
+  fd_sleep_park_wait( &timer, fd_tickcount()+(long)(100e3*tick_per_ns), tick_per_ns );
+}
+
+static void
 unprivileged_init( fd_topo_t const *      topo,
                    fd_topo_tile_t const * tile ) {
   void * scratch = fd_topo_obj_laddr( topo, tile->tile_obj_id );
@@ -517,6 +523,7 @@ unprivileged_init( fd_topo_t const *      topo,
   fd_sleep_t * accdb_sleep = topo->sleep_obj_id!=ULONG_MAX ? fd_sleep_join( fd_topo_obj_laddr( topo, topo->sleep_obj_id ) ) : NULL;
   ctx->accdb = fd_accdb_join( fd_accdb_new( _accdb, accdb_shmem, FD_ACCDB_FD_RW, 0UL, NULL, accdb_sleep, fd_topo_find_tile( topo, "accdb", 0UL ), 0 ) );
   FD_TEST( ctx->accdb );
+  if( tile->execrp.diff_shadow_path[0] ) fd_accdb_set_load_wait( ctx->accdb, wait_for_load );
 
   /* First find and setup the in-link from replay to exec. */
   ctx->replay_in->idx = fd_topo_find_tile_in_link( topo, tile, "replay_execrp", ctx->tile_idx );

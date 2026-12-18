@@ -28,18 +28,21 @@ FD_STATIC_ASSERT( FD_ACCDB_BOUNCE_SZ>=FD_RUNTIME_ACC_SZ_MAX+sizeof(fd_accdb_disk
    background_preevict watermark scans. */
 #define FD_ACCDB_BG_RATE_TICKS (100000L)
 
-/* SPIN_UNTIL( cond, hook ) spins until cond holds, and logs a
+/* SPIN_UNTIL spins until cond holds, and logs a
    rate-limited warning past SPIN_WARN_TICKS (~1s) so a hung wait shows
    up instead of a silent hang.  The clock is read once per 1024
    pauses. */
 
 #define SPIN_WARN_TICKS (3000000000L)
 
-#define SPIN_UNTIL( cond, hook ) do {                                                   \
+#define SPIN_UNTIL( cond, hook, waiter ) do {                                           \
     if( FD_LIKELY( (cond) ) ) break;                                                    \
+    fd_accdb_t * _db = (waiter);                                                        \
     long _warn = fd_tickcount()+SPIN_WARN_TICKS;                                        \
     for( ulong _k=1UL; !(cond); _k++ ) {                                                \
       fd_racesan_hook( hook );                                                          \
+      if( FD_UNLIKELY( _k>1024UL && _db && _db->load_wait ) )                           \
+        _db->load_wait( _db->sleep->tick_per_ns );                                      \
       FD_SPIN_PAUSE();                                                                  \
       if( FD_UNLIKELY( !( _k&1023UL ) && fd_tickcount()>_warn ) ) {                     \
         FD_LOG_WARNING(( "accdb: slow wait (%s), still waiting", hook ));               \
@@ -98,6 +101,7 @@ struct __attribute__((aligned(FD_ACCDB_ALIGN))) fd_accdb_private {
   /* Doorbell for the parked accdb tile, NULL when nobody parks */
   fd_sleep_t * sleep;
   ulong        sleep_tile_id;
+  fd_accdb_load_wait_fn load_wait;
 
   fd_accdb_fork_t * fork_pool;
   fork_pool_t fork_shmem_pool[1];
@@ -347,6 +351,7 @@ fd_accdb_new( void *              ljoin,
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_IDLE;
   accdb->sleep         = sleep;
   accdb->sleep_tile_id = sleep_tile_id;
+  accdb->load_wait     = NULL;
 
   accdb->shmem = (fd_accdb_shmem_t *)shmem;
   FD_TEST( acc_pool_join( accdb->acc_pool_join, shmem->acc_pool, _acc_pool_ele, acc_max ) );
@@ -2809,6 +2814,12 @@ loc_compact_move_cached( fd_accdb_t *                 accdb,
 }
 
 void
+fd_accdb_set_load_wait( fd_accdb_t *          accdb,
+                        fd_accdb_load_wait_fn wait ) {
+  accdb->load_wait = accdb->sleep ? wait : NULL;
+}
+
+void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks ) {
   accdb->compaction_interval = ticks;
@@ -3319,7 +3330,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
       if( h!=FD_ACCDB_ACC_CIDX_INVAL ) {
         /* Wait out an evictor: it ends the line SHARED or unbound */
         fd_accdb_cache_line_t * l = line_at( accdb, h );
-        SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_EVICTING, "accdb_acquire:claim_wait" );
+        SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_EVICTING, "accdb_acquire:claim_wait", NULL );
         FD_COMPILER_MFENCE();  /* the state before the word */
       }
       ulong                d = FD_VOLATILE_CONST( m->data );
@@ -3435,7 +3446,8 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     fd_accdb_cache_line_t *    l = line_at( accdb, c );
     if( FD_UNLIKELY( FD_VOLATILE_CONST( l->state )==FD_ACCDB_LINE_OWNED ) ) {
       accdb->metrics->accounts_waited++;
-      SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_OWNED, "accdb_acquire:load_wait" );
+      int large = FD_ACCDB_ACC_CIDX_CLASS( c )==FD_ACCDB_CACHE_CLASS_CNT-1UL;
+      SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_OWNED, "accdb_acquire:load_wait", large ? accdb : NULL );
     }
     FD_COMPILER_MFENCE();  /* the state before the bytes */
 #if FD_TMPL_USE_HANDHOLDING
@@ -4224,7 +4236,7 @@ evict_writeback( fd_accdb_t * accdb,
   ulong n = 0UL;
   for( ulong k=0UL; k<cnt; k++ ) {
     fd_accdb_cache_line_t * l = line_at( accdb, cidx[ k ] );
-    SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_EVICTING, "accdb_evict:claim_wait" );
+    SPIN_UNTIL( FD_VOLATILE_CONST( l->state )!=FD_ACCDB_LINE_EVICTING, "accdb_evict:claim_wait", NULL );
     FD_COMPILER_MFENCE();  /* the state before the word */
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ k ] ];
     ulong d = FD_VOLATILE_CONST( m->data );
