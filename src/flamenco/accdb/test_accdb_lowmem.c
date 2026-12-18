@@ -340,7 +340,7 @@ test_snapshot( void ) {
 
   /* Keep writing so compaction relocates L records: every record moves
      at least once as its partitions fill with garbage */
-  for( ulong s=0UL; s<40UL; s++ ) {
+  for( ulong s=0UL; s<96UL; s++ ) {
     fd_accdb_fork_id_t f = fd_accdb_attach_child( accdb, inc );
     for( ulong k=0UL; k<1500UL; k++ ) {
       ulong i = fd_ulong_hash( s*7919UL+k ) % n;
@@ -352,9 +352,9 @@ test_snapshot( void ) {
     for( ulong r=0UL; r<64UL; r++ ) bg( accdb );
     inc = f;
   }
-  /* The backlog drains, leaving only the paced partition. */
+  /* Drain the backlog down to the two paced partitions. */
   fd_accdb_shmem_metrics_t const * sm = fd_accdb_shmetrics( accdb );
-  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+1UL );
+  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+2UL );
   fd_accdb_set_compaction_interval( accdb, 0L );
   bg( accdb );
   FD_TEST( sm->compactions_completed==sm->compactions_requested );
