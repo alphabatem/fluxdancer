@@ -4,7 +4,7 @@
 #include <string.h>
 #include <time.h>
 
-enum { MAX_DATA = 65536 };
+enum { MAX_DATA = 262144 };
 static uint8_t before[MAX_DATA], after[MAX_DATA], wire[5*MAX_DATA+128], dst[MAX_DATA];
 static fd_diff_update_t runs[MAX_DATA/2+1], decoded_runs[MAX_DATA/2+1];
 
@@ -45,6 +45,7 @@ main( void ) {
   bench( "4K dense",      4096,  4096,  1,     100000 );
   bench( "4K fragmented", 4096,  4096,  2,      10000 );
   bench( "64K sparse",    65536, 65536, 8191,   30000 );
+  bench( "256K sparse",  262144,262144,131091,   7500 );
   bench( "4K grow",       4096,  4160,  0,     300000 );
   bench( "4K shrink",     4096,  4032,  0,     300000 );
   return 0;
