@@ -144,5 +144,7 @@ ulong
 fd_progcache_housekeeping( fd_progcache_join_t *    join,
                            fd_progcache_metrics_t * metrics ) {
   ulong ticket = __atomic_fetch_add( &join->shmem->cache.housekeep_hand.val, 1UL, __ATOMIC_RELAXED );
-  return fd_prog_preevict( join, metrics, ticket % FD_PROGCACHE_CACHE_CLASS_CNT, 2UL );
+  ulong c = ticket % FD_PROGCACHE_CACHE_CLASS_CNT;
+  /* Keep one spare when two would consume over 10% of this class. */
+  return fd_prog_preevict( join, metrics, c, join->shmem->cache.class_max[ c ]<20UL ? 1UL : 2UL );
 }

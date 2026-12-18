@@ -125,7 +125,7 @@ fd_prog_preevict( fd_progcache_join_t *    join,
                   ulong                    free_target );
 
 /* fd_progcache_housekeeping is one background maintenance tick: tops the next
-   size class (round robin) toward 2 free slots via fd_prog_preevict, at most
+   size class (round robin) toward 1 or 2 free slots via fd_prog_preevict, at most
    one slot per tick.  A zombie drawn by the sweep is handed over as-is (no
    second chance), so dead slots return to service without a separate
    collection pass.  Returns the number of slots freed (0 or 1).  Safe
