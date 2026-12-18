@@ -442,17 +442,23 @@ fd_blake3_init( fd_blake3_t * sha ) {
 
 #if FD_BLAKE3_PARA_MAX>1
 
-static void
+static inline void
 fd_blake3_append_blocks( fd_blake3_pos_t * s,
                          fd_blake3_buf_t * tbl,
                          uchar const *     data,
-                         ulong             buf_cnt ) {
+                         ulong             buf_cnt,
+                         fd_blake3_leaf_batch_t * cache ) {
   s->input = data - (s->leaf_idx << FD_BLAKE3_CHUNK_LG_SZ); /* TODO HACKY!! */
   for( ulong i=0UL; i<buf_cnt; i++ ) {
     fd_blake3_op_t op[1];
     do {
       if( !fd_blake3_prepare_fast( s, tbl, op, FD_BLAKE3_PARA_MAX, FD_BLAKE3_PARA_MAX ) )
         return;
+      fd_blake3_leaf_batch_t * leaf = cache && !op->flags ? cache+i : NULL;
+      if( leaf && leaf->next==s->leaf_idx && !memcmp( leaf->data, op->msg, sizeof(leaf->data) ) ) {
+        memcpy( op->out, leaf->cv, sizeof(leaf->cv) );
+        break;
+      }
 #if FD_HAS_AVX512
       fd_blake3_avx512_compress16_fast( op->msg, op->out, op->counter, op->flags );
 #elif FD_HAS_AVX
@@ -462,6 +468,11 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
 #else
       #error "missing para support"
 #endif
+      if( leaf ) {
+        memcpy( leaf->data, op->msg, sizeof(leaf->data) );
+        memcpy( leaf->cv, op->out, sizeof(leaf->cv) );
+        leaf->next = s->leaf_idx;
+      }
     } while( op->flags & FD_BLAKE3_FLAG_PARENT );
   }
 }
@@ -472,7 +483,8 @@ static void
 fd_blake3_append_blocks( fd_blake3_pos_t * s,
                          fd_blake3_buf_t * tbl,
                          uchar const *     data,
-                         ulong             buf_cnt ) {
+                         ulong             buf_cnt,
+                         fd_blake3_leaf_batch_t * cache FD_PARAM_UNUSED ) {
   (void)buf_cnt;
   s->input = data - (s->leaf_idx << FD_BLAKE3_CHUNK_LG_SZ); /* TODO HACKY!! */
   fd_blake3_op_t op[1];
@@ -496,9 +508,7 @@ fd_blake3_append_blocks( fd_blake3_pos_t * s,
 #endif
 
 fd_blake3_t *
-fd_blake3_append( fd_blake3_t * sha,
-                  void const *  _data,
-                  ulong         sz ) {
+fd_blake3_append_cached( fd_blake3_t * sha, void const * _data, ulong sz, fd_blake3_leaf_batch_t * cache ) {
 
   /* If no data to append, we are done */
 
@@ -549,14 +559,14 @@ fd_blake3_append( fd_blake3_t * sha,
     data += buf_rem;
     sz   -= buf_rem;
 
-    fd_blake3_append_blocks( s, tbl, buf, 1UL );
+    fd_blake3_append_blocks( s, tbl, buf, 1UL, NULL );
     sha->block_sz = 0UL;
   }
 
   /* Append the bulk of the data */
 
   ulong buf_cnt = sz >> FD_BLAKE3_PRIVATE_LG_BUF_MAX;
-  if( FD_LIKELY( buf_cnt ) ) fd_blake3_append_blocks( s, tbl, data, buf_cnt ); /* optimized for large append */
+  if( FD_LIKELY( buf_cnt ) ) fd_blake3_append_blocks( s, tbl, data, buf_cnt, cache );
 
   /* Buffer any leftover bytes */
 
@@ -568,6 +578,11 @@ fd_blake3_append( fd_blake3_t * sha,
 
   FD_BLAKE3_TRACE(( "fd_blake3_append: done" ));
   return sha;
+}
+
+fd_blake3_t *
+fd_blake3_append( fd_blake3_t * sha, void const * data, ulong sz ) {
+  return fd_blake3_append_cached( sha, data, sz, NULL );
 }
 
 static void const *
