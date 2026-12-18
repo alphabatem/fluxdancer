@@ -36,6 +36,8 @@ struct shadow {
   fd_diff_update_t runs[1024];
   struct fd_diff_capture cap;
   uchar large_key[32];
+  uchar const * prev_data;
+  ulong prev_seq, prev_len;
   fd_blake3_leaf_batch_t leaves[ FD_HASHES_LEAF_CACHE_BYTES/FD_BLAKE3_PRIVATE_BUF_MAX ];
 };
 static __thread struct shadow * self;
@@ -87,8 +89,24 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
       if( !memcmp( s->large_key, r->key, 32UL ) ) cache = s->leaves + fd_ulong_sat_sub( FD_HASHES_LEAF_CACHE_BYTES, len )/FD_BLAKE3_PRIVATE_BUF_MAX;
       else memcpy( s->large_key, r->key, 32UL );
     }
+    fd_blake3_leaf_cache_t memo = { .batches=cache };
+    if( FD_UNLIKELY( cache ) ) {
+      ulong lo=0UL, hi=ULONG_MAX;
+      ulong seq = s->cap.parent_data ? 0UL : fd_accdb_last_change( w->db, a, &lo, &hi );
+      if( hi!=ULONG_MAX && s->prev_seq && seq==s->prev_seq+2UL &&
+          s->prev_data==a->prior_data && s->prev_len==len ) {
+        /* Lamports precede the data. The first batch is buffered separately. */
+        ulong batch = FD_BLAKE3_PRIVATE_BUF_MAX;
+        ulong size  = fd_ulong_min( len, FD_HASHES_LEAF_CACHE_BYTES );
+        memo.prefix = fd_ulong_sat_sub( (lo+sizeof(ulong))/batch, 1UL );
+        memo.suffix = fd_ulong_sat_sub( (size+sizeof(ulong))/batch, (hi+sizeof(ulong)+batch-1UL)/batch );
+      }
+      s->prev_data = a->prior_data;
+      s->prev_len  = len;
+      s->prev_seq  = seq;
+    }
     fd_hashes_account_digest( r->key, a->prior_owner, a->prior_lamports, a->prior_executable,
-                              a->prior_data, len, dst, cache );
+                              a->prior_data, len, dst, cache ? &memo : NULL );
     dst += 32UL;
   }
   if( body && (r->kind==FD_DIFF_FULL || r->kind==FD_SHADOW_TXN || r->kind==FD_SHADOW_BLOCK) ) memcpy( dst, w->full, body );

@@ -41,7 +41,7 @@ fd_diff_capture_account( fd_bank_t const * bank, fd_accdb_t * db, uchar const ke
                                 &from_parent.prior_executable, from_parent.prior_owner, cap->parent_data, &from_parent.prior_data_len );
     acc = &from_parent;
   }
-  struct fd_diff_write w = { .slot=bank->f.slot, .bank_seq=bank->bank_seq, .txn_index=txn_index,
+  struct fd_diff_write w = { .db=db, .slot=bank->f.slot, .bank_seq=bank->bank_seq, .txn_index=txn_index,
                              .lamports=acc->lamports, .executable=!!acc->executable, .is_block_write=is_block_write };
   memcpy( w.batch.account, key, 32 );
   memcpy( w.batch.program, acc->lamports ? acc->owner : acc->prior_owner, 32 );

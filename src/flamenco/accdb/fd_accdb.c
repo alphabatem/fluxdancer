@@ -1232,6 +1232,19 @@ line_at( fd_accdb_t * accdb,
   return cache_line( accdb, FD_ACCDB_ACC_CIDX_CLASS( cidx ), FD_ACCDB_ACC_CIDX_IDX( cidx ) );
 }
 
+ulong
+fd_accdb_last_change( fd_accdb_t * db, fd_acc_t const * a, ulong * lo, ulong * hi ) {
+  if( !db || !a->_overwrite ) return 0UL;
+  fd_accdb_cache_line_t const * l = line_at( db, a->_cidx );
+  if( a->prior_data!=(uchar const *)(l+1) ) return 0UL;
+  if( l->staged_cidx!=FD_ACCDB_ACC_CIDX_INVAL ) {
+    int lg = fd_accdb_copy_lg( a->prior_data_len );
+    *lo = (ulong)l->dirty_lo<<lg;
+    *hi = (ulong)l->dirty_hi<<lg;
+  }
+  return l->seq;
+}
+
 /* line_seq_open / close bracket a rewrite of a line's bytes for unheld
    readers: seq is odd in between.  open always moves to a new odd value,
    even if the last open was never closed. */
@@ -3656,6 +3669,10 @@ release_inner( fd_accdb_t * accdb,
         fd_memcpy( L->owner, a->owner, 32UL );
         copied = copy_overwrite( (uchar *)( L+1UL ), (uchar const *)( line_at( accdb, s )+1UL ), a->data_len, a->_clean_chunks );
         if( FD_UNLIKELY( c==FD_ACCDB_CACHE_CLASS_CNT-1UL ) ) {
+          int lg = fd_accdb_copy_lg( a->data_len );
+          uint dirty = ~a->_clean_chunks & fd_uint_mask_lsb( 1+(int)((a->data_len-1UL)>>lg) );
+          L->dirty_lo = dirty ? (uchar)fd_uint_find_lsb( dirty ) : (uchar)0;
+          L->dirty_hi = dirty ? (uchar)(1+fd_uint_find_msb( dirty )) : (uchar)0;
           L->staged_cidx = s;
           L->staged_seq  = line_at( accdb, s )->seq+2UL; /* owned lines reopen from odd to odd */
         }

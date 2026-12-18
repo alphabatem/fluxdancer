@@ -77,6 +77,34 @@ branch( fd_accdb_fork_id_t parent, ulong slot, ulong parent_seq ) {
 }
 
 static void
+check_committed_ranges( ulong len, uint mask ) {
+  ulong chunk = 1UL<<fd_accdb_copy_lg( len );
+  ulong offsets[] = { 0UL, chunk-8UL, chunk-1UL, chunk, 2UL*chunk-9UL, 4UL*chunk, 9UL*chunk, len-1UL, 0UL };
+  for( ulong i=0UL; i<sizeof(offsets)/sizeof(ulong); i++ ) {
+    fd_accdb_t * writer = i==4UL || i==5UL ? peer : db;
+    fd_acc_t a = fd_accdb_write_one( writer, bank.accdb_fork_id, key );
+    FD_TEST( a.data_len==len );
+    a.data[ offsets[i] ]++;
+    if( i==2UL ) { fd_accdb_unwrite_one( writer, &a ); continue; }
+    a.commit = 1;
+    if( writer==peer ) {
+      /* Two writes on another lane must invalidate the first lane's cache. */
+      a._clean_chunks = mask & ~(1U<<(offsets[i]/chunk));
+      fd_accdb_unwrite_one( writer, &a );
+      continue;
+    }
+    ulong head = read_word( 256UL );
+    a._clean_chunks = fd_diff_capture_account( &bank, writer, key, &a, i, 0 );
+    fd_lthash_value_t hash;
+    uchar digest[32];
+    fd_hashes_account_lthash_simple( key, a.prior_owner, a.prior_lamports, a.prior_executable, a.prior_data, a.prior_data_len, &hash );
+    FD_TEST( pread( fd, digest, 32UL, (off_t)(4096UL+head+120UL) )==32L );
+    FD_TEST( !memcmp( digest, hash.bytes, 32UL ) );
+    fd_accdb_unwrite_one( writer, &a );
+  }
+}
+
+static void
 check_feed( void ) {
   ulong head = read_word( 256UL );
   uchar hash[32] = {1}, prev[32] = {2};
@@ -152,6 +180,7 @@ check_sparse_commit( ulong len, uint mask ) {
     memcpy( expected, a.data, a.data_len );
     fd_accdb_unwrite_one( db, &a );
   }
+  if( intra && len>(1UL<<20) ) check_committed_ranges( len-1UL, mask );
 }
 
 static void
