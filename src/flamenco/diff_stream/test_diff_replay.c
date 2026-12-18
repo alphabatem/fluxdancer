@@ -11,7 +11,7 @@
 
 #define TXNS 64
 #define FAILED (TXNS-3)
-#define IMAGE (BUFFER_METADATA_SIZE+256UL)
+#define IMAGE (BUFFER_METADATA_SIZE+(128UL<<10))
 
 struct replica {
   fd_pubkey_t key;
@@ -100,7 +100,7 @@ make_transactions( fd_hash_t const * hash ) {
   for( ulong i=0UL; i<TXNS; i++ ) {
     int transfer = i<2 || i==TXNS-1;
     fd_txn_builder_t builder[1];
-    FD_TEST( fd_txn_builder_new( builder, 1UL ) && fd_txn_builder_fee_payer_set( builder, &payer ) );
+    FD_TEST( fd_txn_builder_new( builder, i==3 ? 2UL : 1UL ) && fd_txn_builder_fee_payer_set( builder, &payer ) );
     fd_txn_builder_blockhash_set( builder, hash );
     fd_txn_p_t * tx = txns+i;
     fd_txn_t * meta = TXN(tx);
@@ -116,7 +116,7 @@ make_transactions( fd_hash_t const * hash ) {
       int dense = i==FAILED-1;
       ulong count = dense ? 256UL : 1UL;
       FD_STORE( uint, ix, FD_BPF_INSTR_WRITE );
-      FD_STORE( uint, ix+4, i==FAILED ? 256U : 0U );
+      FD_STORE( uint, ix+4, i==FAILED ? (uint)IMAGE : 0U );
       FD_STORE( ulong, ix+8, count );
       if( dense ) {
         for( ulong j=1; j<256; j+=2 ) ix[16+j] = 1;
@@ -128,6 +128,13 @@ make_transactions( fd_hash_t const * hash ) {
     FD_TEST( fd_txn_builder_instr_account_push( builder, transfer ? &buffer : &payer, FD_TXN_ACCT_CAT_WRITABLE ) );
     if( i==TXNS-2 ) FD_TEST( fd_txn_builder_instr_account_push( builder, &payer, FD_TXN_ACCT_CAT_SIGNER ) );
     fd_txn_builder_instr_close( builder );
+    if( i==3 ) {
+      FD_STORE( uint, ix+4, 200U );
+      FD_TEST( fd_txn_builder_instr_open( builder, &fd_solana_bpf_loader_upgradeable_program_id, ix, len ) );
+      FD_TEST( fd_txn_builder_instr_account_push( builder, &buffer, FD_TXN_ACCT_CAT_WRITABLE ) );
+      FD_TEST( fd_txn_builder_instr_account_push( builder, &payer, FD_TXN_ACCT_CAT_SIGNER ) );
+      fd_txn_builder_instr_close( builder );
+    }
     FD_TEST( fd_txn_build_p( builder, tx ) );
     FD_TEST( fd_txn_parse( tx->payload, tx->payload_sz, meta, NULL ) );
     fd_ed25519_sign( tx->payload+meta->signature_off, tx->payload+meta->message_off,
@@ -172,11 +179,11 @@ replay( fd_svm_mini_t * mini, int enabled, int verify, long * cpu_ns ) {
   state.inner.buffer.has_authority_address = 1;
   state.inner.buffer.authority_address = payer;
   ulong written;
-  memset( rw.data, 0, IMAGE );
-  FD_TEST( !fd_bpf_state_encode( &state, rw.data, IMAGE, &written ) && written==BUFFER_METADATA_SIZE );
+  rw.data_len = verify ? IMAGE : BUFFER_METADATA_SIZE+256UL;
+  memset( rw.data, 0, rw.data_len );
+  FD_TEST( !fd_bpf_state_encode( &state, rw.data, rw.data_len, &written ) && written==BUFFER_METADATA_SIZE );
   memcpy( rw.owner, fd_solana_bpf_loader_upgradeable_program_id.uc, 32 );
-  rw.data_len = IMAGE;
-  rw.lamports = 100000000UL;
+  rw.lamports = 1000000000UL;
   rw.commit = 1;
   fd_accdb_unwrite_one( mini->runtime->accdb, &rw );
 
@@ -204,7 +211,8 @@ replay( fd_svm_mini_t * mini, int enabled, int verify, long * cpu_ns ) {
     if( !verify ) continue;
     FD_TEST( p.seen==(i==FAILED ? 1U : 3U) );
     if( i==FAILED ) FD_TEST( prior_payer-p.accounts[0].lamports==5000UL );
-    if( i<2 ) FD_TEST( p.accounts[1].lamports==(i ? 100002001UL : 100001000UL) );
+    if( i<2 ) FD_TEST( p.accounts[1].lamports==(i ? 1000002001UL : 1000001000UL) );
+    if( i==3 ) FD_TEST( p.accounts[1].data[BUFFER_METADATA_SIZE]==3 && p.accounts[1].data[BUFFER_METADATA_SIZE+200]==3 );
     if( i==TXNS-2 ) FD_TEST( !p.accounts[1].lamports );
     if( i==TXNS-1 ) FD_TEST( p.accounts[1].lamports==2000000UL && !p.accounts[1].size );
     check_account( mini, bank, p.accounts );
