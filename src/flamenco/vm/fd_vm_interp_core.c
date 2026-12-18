@@ -38,7 +38,7 @@
 #define INS_SRC  fd_vm_instr_src   ( instr )
 #define REG_DST  (reg[ INS_DST ])
 #define REG_SRC  (reg[ INS_SRC ])
-#define INS_OFF  fd_vm_instr_offset( instr )
+#define INS_OFF  ((ulong)(long)FD_LOAD( short, (uchar const *)(text+pc)+2 ))
 #define INS_IMM  fd_vm_instr_imm   ( instr )
 #define INS_SIMM ((ulong)(long)(int)(instr >> 32))
 
