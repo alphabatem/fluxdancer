@@ -658,6 +658,8 @@ test_txn_completion_publish( fd_wksp_t * wksp ) {
   mock_sched_txn_idx = 37UL;
   fd_memset( &mock_sched_txn, 0x5a, sizeof(mock_sched_txn) );
   mock_sched_txn.payload_sz = 321UL;
+  TXN( &mock_sched_txn )->instr_cnt = 2U;
+  TXN( &mock_sched_txn )->addr_table_lookup_cnt = 1U;
 
   mock_sched_txn_info = (fd_sched_txn_info_t) {
     .flags                    = FD_SCHED_TXN_SIGVERIFY_DONE,
@@ -711,6 +713,7 @@ test_txn_completion_publish( fd_wksp_t * wksp ) {
   msg->txn_exec->bank_seq               = 4321UL;
 
   ulong out_chunk = ctx->replay_out->chunk;
+  fd_memset( fd_chunk_to_laddr( ctx->replay_out->mem, out_chunk ), 0xcc, sizeof(fd_txn_p_t) );
   ulong sig = (FD_EXECRP_TT_TXN_EXEC<<32) | mock_sched_txn_info.exec_tile_idx;
   FD_TEST( !returnable_frag( ctx, TEST_EXECRP_IN_IDX, 0UL, sig, in_chunk,
                              sizeof(*msg), 0UL, 0UL, 0UL, test_stem ) );
@@ -731,7 +734,12 @@ test_txn_completion_publish( fd_wksp_t * wksp ) {
   FD_TEST( meta->sz==sizeof(fd_replay_txn_executed_t) );
 
   fd_replay_txn_executed_t const * out = fd_chunk_to_laddr_const( ctx->replay_out->mem, meta->chunk );
-  FD_TEST( !memcmp( out->txn, &mock_sched_txn, sizeof(mock_sched_txn) ) );
+  fd_txn_p_t expected;
+  fd_memcpy( &expected, &mock_sched_txn, sizeof(expected) );
+  ulong end = offsetof(fd_txn_p_t, _)+fd_txn_footprint( 2UL, 1UL );
+  fd_memset( expected.payload+expected.payload_sz, 0xcc, sizeof(expected.payload)-expected.payload_sz );
+  fd_memset( (uchar *)&expected+end, 0xcc, sizeof(expected)-end );
+  FD_TEST( !memcmp( out->txn, &expected, sizeof(expected) ) );
   FD_TEST( out->txn_err==msg->txn_exec->txn_err );
   FD_TEST( out->is_committable==msg->txn_exec->is_committable );
   FD_TEST( out->is_fees_only==msg->txn_exec->is_fees_only );
