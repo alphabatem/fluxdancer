@@ -3329,11 +3329,16 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   // PHASE 5.
   //   Read cold accounts from disk.
 
-  /* Overlap later payloads with the first read, including hits in R. */
-  if( FD_UNLIKELY( cold_cnt>1UL && loc_on( accdb ) ) ) {
-    for( ulong k=1UL; k<cold_cnt; k++ ) {
+  /* A single readahead can cover only the start of a large record. */
+  if( FD_UNLIKELY( cold_cnt && loc_on( accdb ) ) ) {
+    ulong const chunk_sz = 1UL<<20;
+    for( ulong k=0UL; k<cold_cnt; k++ ) {
       fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ cold[ k ] ] ];
-      if( m->lamports ) readahead( accdb->fd, (long)fd_accdb_acc_offset( m ), rec_sz( m->executable_size ) );
+      ulong sz = rec_sz( m->executable_size );
+      if( !m->lamports || (!k && sz<=chunk_sz) ) continue;
+      ulong off = fd_accdb_acc_offset( m );
+      for( ulong j=0UL; j<sz; j+=chunk_sz )
+        readahead( accdb->fd, (long)(off+j), fd_ulong_min( sz-j, chunk_sz ) );
     }
   }
 
