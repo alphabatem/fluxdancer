@@ -9,13 +9,14 @@
 #include "../../disco/fd_txn_p.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
 FD_IMPORT_BINARY( elf, "src/ballet/sbpf/fixtures/hello_solana_program.so" );
 
-#define TXNS 600UL
-static fd_txn_p_t txns[ TXNS ];
+#define TXN_MAX 1024UL
+static fd_txn_p_t txns[ TXN_MAX ];
 static fd_txn_out_t out;
 static fd_pubkey_t const program = {{ 0xCC }};
 static fd_sha512_t sha[1];
@@ -63,7 +64,7 @@ make_txn( ulong i, ulong calls, fd_hash_t const * hash, fd_pubkey_t const * paye
 }
 
 static void
-prepare( fd_svm_mini_t * mini, fd_bank_t * root, ulong calls ) {
+prepare( fd_svm_mini_t * mini, fd_bank_t * root, ulong cnt, ulong calls ) {
   fd_accdb_t * db = mini->runtime->accdb;
   fd_accdb_fork_id_t fork = root->accdb_fork_id;
   fd_acc_t pr = fd_accdb_write_one( db, fork, program.uc );
@@ -93,17 +94,20 @@ prepare( fd_svm_mini_t * mini, fd_bank_t * root, ulong calls ) {
     rw.lamports = 1000000000UL;
     rw.commit = 1;
     fd_accdb_unwrite_one( db, &rw );
-    for( ulong i=k; i<TXNS; i+=8 )
-      make_txn( i, calls/TXNS+(ulong)(i<calls%TXNS), &root->f.poh, &payer, &buffer, seed );
+    for( ulong i=k; i<cnt; i+=8 )
+      make_txn( i, calls/cnt+(ulong)(i<calls%cnt), &root->f.poh, &payer, &buffer, seed );
   }
 }
 
 int
 main( int argc, char ** argv ) {
   ulong calls = fd_env_strip_cmdline_ulong( &argc, &argv, "--calls", NULL, 3500UL );
-  FD_TEST( calls>=4*TXNS && calls<=6*TXNS );
+  ulong cnt   = fd_env_strip_cmdline_ulong( &argc, &argv, "--txns", NULL, 600UL );
+  ulong cache = fd_env_strip_cmdline_contains( &argc, &argv, "--signer-cache" )
+                ? FD_ED25519_VERIFIER_TXN_CACHE : FD_ED25519_VERIFIER_CACHE_OFF;
+  FD_TEST( cnt && cnt<=TXN_MAX && calls>=cnt && calls<=6*cnt );
   fd_svm_mini_limits_t limits[1];
-  fd_svm_mini_limits_default( limits )->max_txn_per_slot = 1024UL;
+  fd_svm_mini_limits_default( limits )->max_txn_per_slot = TXN_MAX;
   fd_svm_mini_t * mini = fd_svm_test_boot( &argc, &argv, limits );
   FD_TEST( argc==1 && fd_sha512_join( fd_sha512_new( sha ) ) );
   fd_svm_mini_params_t params[1];
@@ -112,21 +116,25 @@ main( int argc, char ** argv ) {
   ulong r = fd_svm_mini_attach_child( mini, genesis, 1UL );
   fd_bank_t * root = fd_svm_mini_bank( mini, r );
   root->f.rbh_lamports_per_sig = 5000UL;
-  prepare( mini, root, calls );
+  prepare( mini, root, cnt, calls );
   fd_svm_mini_freeze( mini, r );
   fd_svm_mini_advance_root( mini, r );
   fd_bank_t * bank = fd_svm_mini_bank( mini, fd_svm_mini_attach_child( mini, r, 2UL ) );
   join_scratch_journal();
   fd_diff_shadow_bank( FD_SHADOW_BEGIN, bank, root->bank_seq, NULL );
+  void * mem = aligned_alloc( fd_ed25519_verifier_align(), fd_ed25519_verifier_footprint( cache ) );
+  FD_TEST( mem );
+  fd_ed25519_verifier_t * verifier = fd_ed25519_verifier_join( fd_ed25519_verifier_new( mem, cache, 0UL ) );
+  FD_TEST( verifier );
   long start = cpu_ns();
-  for( ulong i=0; i<TXNS; i++ ) {
-    fd_txn_p_t * tx = txns+i;
-    fd_txn_t * m = TXN(tx);
-    FD_TEST( !fd_ed25519_verify( tx->payload+m->message_off, tx->payload_sz-m->message_off,
-                                tx->payload+m->signature_off, tx->payload+m->acct_addr_off, sha ) );
+  for( ulong i=0; i<cnt; i+=FD_ED25519_VERIFIER_GROUP ) {
+    fd_txn_p_t const * batch[ FD_ED25519_VERIFIER_GROUP ];
+    ulong n = fd_ulong_min( cnt-i, FD_ED25519_VERIFIER_GROUP );
+    for( ulong j=0; j<n; j++ ) batch[j] = txns+i+j;
+    FD_TEST( !fd_executor_txn_verify( verifier, batch, n ) );
   }
   long verified = cpu_ns();
-  for( ulong i=0; i<TXNS; i++ ) {
+  for( ulong i=0; i<cnt; i++ ) {
     fd_txn_in_t in = { .txn=txns+i, .index_in_slot=i };
     fd_runtime_prepare_and_execute_txn( mini->runtime, bank, &in, &out );
     FD_TEST( out.err.is_committable && !out.err.txn_err );
@@ -135,10 +143,11 @@ main( int argc, char ** argv ) {
   }
   long done = cpu_ns();
   fd_diff_shadow_bank( FD_SHADOW_COMPLETE, bank, 0UL, NULL );
-  FD_TEST( fd_diff_capture && *fd_diff_capture->sequence==3*TXNS+2 );
-  printf( "txns=%lu cu=%lu records=%lu verify_cpu_ms=%.2f execute_commit_cpu_ms=%.2f total_cpu_ms=%.2f\n",
-          TXNS, bank->f.total_compute_units_used, *fd_diff_capture->sequence,
+  FD_TEST( fd_diff_capture && *fd_diff_capture->sequence==3*cnt+2 );
+  printf( "txns=%lu cu=%lu records=%lu signer_hits=%lu verify_cpu_ms=%.2f execute_commit_cpu_ms=%.2f total_cpu_ms=%.2f\n",
+          cnt, bank->f.total_compute_units_used, *fd_diff_capture->sequence, fd_ed25519_verifier_hit_cnt( verifier ),
           (double)(verified-start)/1e6, (double)(done-verified)/1e6, (double)(done-start)/1e6 );
+  free( fd_ed25519_verifier_delete( fd_ed25519_verifier_leave( verifier ) ) );
   fd_diff_capture = NULL;
   fd_svm_test_halt( mini );
   return 0;

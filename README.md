@@ -149,14 +149,21 @@ make -j4 MACHINE=native BUILDDIR=peak bench_diff_peak
 for calls in 2650 3000 3500 3540; do
   build/peak/unit-test/bench_diff_peak --calls "$calls"
 done
+build/peak/unit-test/bench_diff_peak --txns 900 --calls 3451
+build/peak/unit-test/bench_diff_peak --txns 900 --calls 3451 --signer-cache
 ```
 
-Each run verifies 600 signatures and executes one synthetic bank against warm
-accounts. The calls to the bundled sBPF program are spread across the bank.
-Each transaction also writes one byte to a buffer. These loads use about
-33–43M CU and emit 1,802 records to a temporary v3 journal. Compare thread
-CPU time across builds on the same core. The test excludes shred ingestion,
-parallel dispatch, disk reads, bank finalization and RabbitMQ.
+Each run verifies and executes one signed bank against warm accounts.
+`--txns` defaults to 600 and supports up to 1,024 transactions. Use one to
+six sBPF calls per transaction on average. Each transaction also writes
+one byte to a buffer. The 900-transaction example uses about 43M CU and
+emits 2,702 records to a temporary v3 journal.
+
+Verification uses the replay verifier and its native group size. The fixture
+reuses eight signers, so the signer cache is off by default. Use
+`--signer-cache` to measure reuse and compare `signer_hits`. Compare thread
+CPU time on the same core. The test excludes shred ingestion, parallel
+dispatch, disk reads, bank finalization and RabbitMQ.
 
 ## Upstream and license
 
