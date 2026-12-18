@@ -1240,6 +1240,7 @@ static inline void
 line_seq_open( fd_accdb_cache_line_t * line ) {
   FD_VOLATILE( line->seq ) = ( line->seq+1UL )|1UL;
   FD_COMPILER_MFENCE();  /* the odd seq before any byte we write */
+  line->staged_cidx = FD_ACCDB_ACC_CIDX_INVAL;
 }
 
 static inline void
@@ -1991,11 +1992,15 @@ line_reclaim( fd_accdb_t * accdb,
    ring's hungry flag. */
 
 static inline void
-line_free( fd_accdb_t * accdb,
-           uint         cidx ) {
-  fd_accdb_cache_line_t * line = line_at( accdb, cidx );
+line_unclaim( fd_accdb_cache_line_t * line ) {
   FD_COMPILER_MFENCE();  /* our use of the line before it is free */
   FD_VOLATILE( line->state ) = FD_ACCDB_LINE_FREE;
+}
+
+static inline void
+line_free( fd_accdb_t * accdb,
+           uint         cidx ) {
+  line_unclaim( line_at( accdb, cidx ) );
   ulong c = FD_ACCDB_ACC_CIDX_CLASS( cidx );
   if( FD_LIKELY( accdb->stash_cnt[ c ]<STASH_MAX ) ) accdb->stash[ c ][ accdb->stash_cnt[ c ]++ ] = cidx;
 }
@@ -3371,6 +3376,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     out->_cidx     = FD_ACCDB_ACC_CIDX_INVAL;
     out->_staging  = writable[ i ] ? staging[ i ] : FD_ACCDB_ACC_CIDX_INVAL;
     out->_overwrite = 0;
+    out->_clean_chunks = 0U;
     if( FD_UNLIKELY( writable[ i ] ) ) {
       out->_fork_id     = fork_id.val;
       out->_generation  = fork->shmem->generation;
@@ -3430,7 +3436,18 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     if( FD_LIKELY( !writable[ i ] ) ) {
       out->data = (uchar *)( l+1UL );
     } else {
-      out->data = (uchar *)( line_at( accdb, staging[ i ] )+1UL );
+      /* A previous writer on any join may have left an identical line free. */
+      uint hint = l->staged_cidx;
+      if( FD_UNLIKELY( hint!=FD_ACCDB_ACC_CIDX_INVAL && hint!=out->_staging ) ) {
+        fd_accdb_cache_line_t * prev = line_at( accdb, hint );
+        if( FD_VOLATILE_CONST( prev->seq )+2UL==l->staged_seq && line_grab( prev ) ) {
+          line_free( accdb, out->_staging );
+          out->_staging = hint;
+        }
+      }
+      fd_accdb_cache_line_t * stage = line_at( accdb, out->_staging );
+      out->data = (uchar *)( stage+1UL );
+      if( FD_UNLIKELY( hint==out->_staging && l->staged_seq==stage->seq ) ) continue;
       fd_memcpy( out->data, l+1UL, out->data_len );
       accdb->metrics->bytes_copied += out->data_len;
     }
@@ -3577,6 +3594,20 @@ commit_root_loc( fd_accdb_t *               accdb,
   loc_free_rec( accdb, free_off, free_sz );
 }
 
+static inline ulong
+copy_overwrite( uchar * dst, uchar const * src, ulong sz, uint clean ) {
+  if( FD_LIKELY( !clean ) ) { fd_memcpy( dst, src, sz ); return sz; }
+  ulong copied = 0UL;
+  ulong chunk = 1UL<<fd_accdb_copy_lg( sz );
+  for( ulong off=0UL; off<sz; off+=chunk, clean>>=1 ) {
+    if( clean & 1U ) continue;
+    ulong len = fd_ulong_min( chunk, sz-off );
+    fd_memcpy( dst+off, src+off, len );
+    copied += len;
+  }
+  return copied;
+}
+
 /* release_inner commits or discards one group of acquired accounts. */
 
 static void
@@ -3613,19 +3644,25 @@ release_inner( fd_accdb_t * accdb,
       m->lamports = a->lamports;
       accdb->metrics->accounts_committed_overwrite_per_class[ c ]++;
 
-      /* Rewrite the line in place if no evictor has it, else move.  The
-         largest class always moves: its staging line is adopted as is
-         (commit_dst), which saves copying up to 10 MiB. */
+      /* A sparse overwrite can free even the largest staging line for reuse. */
       uint                    og = a->_cidx;
       fd_accdb_cache_line_t * L  = line_at( accdb, og );
       uint                    D;
-      if( c!=FD_ACCDB_CACHE_CLASS_CNT-1UL && FD_ACCDB_ACC_CIDX_CLASS( og )==c && FD_VOLATILE_CONST( L->state )==FD_ACCDB_LINE_SHARED ) {
+      ulong                   copied = a->data_len;
+      if( (c!=FD_ACCDB_CACHE_CLASS_CNT-1UL || a->_clean_chunks) &&
+          FD_ACCDB_ACC_CIDX_CLASS( og )==c && FD_VOLATILE_CONST( L->state )==FD_ACCDB_LINE_SHARED ) {
         D = og;
         line_seq_open( L );
         fd_memcpy( L->owner, a->owner, 32UL );
-        fd_memcpy( L+1UL, line_at( accdb, s )+1UL, a->data_len );
+        copied = copy_overwrite( (uchar *)( L+1UL ), (uchar const *)( line_at( accdb, s )+1UL ), a->data_len, a->_clean_chunks );
+        if( FD_UNLIKELY( c==FD_ACCDB_CACHE_CLASS_CNT-1UL ) ) {
+          L->staged_cidx = s;
+          L->staged_seq  = line_at( accdb, s )->seq+2UL; /* owned lines reopen from odd to odd */
+        }
         line_seq_close( L );
-        line_free( accdb, s );
+        /* Leave the hinted line free without preferring it for unrelated writes. */
+        if( FD_UNLIKELY( c==FD_ACCDB_CACHE_CLASS_CNT-1UL ) ) line_unclaim( line_at( accdb, s ) );
+        else line_free( accdb, s );
       } else {
         D = commit_dst( accdb, c, s );
         if( FD_UNLIKELY( D==FD_ACCDB_ACC_CIDX_INVAL ) ) {
@@ -3645,7 +3682,7 @@ release_inner( fd_accdb_t * accdb,
         Ld->acc_idx = a->_acc;
         line_seq_close( Ld );
       }
-      accdb->metrics->bytes_copied += a->data_len;
+      accdb->metrics->bytes_copied += copied;
 
       /* Point the word at D, then mark it dirty */
       FD_COMPILER_MFENCE();  /* D's bytes before the word: readers that see it read them */
