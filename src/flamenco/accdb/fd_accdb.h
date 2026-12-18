@@ -715,6 +715,12 @@ void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );
 
+/* Optional per-join backoff while another worker loads a large cache line. */
+typedef void (*fd_accdb_load_wait_fn)( double tick_per_ns );
+void
+fd_accdb_set_load_wait( fd_accdb_t *          accdb,
+                        fd_accdb_load_wait_fn wait );
+
 /* fd_accdb_shmetrics returns a pointer to the shared metrics counters
    for the given accdb instance.  The returned pointer remains valid
    for the lifetime of the underlying shmem. */
