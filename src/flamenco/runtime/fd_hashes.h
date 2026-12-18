@@ -25,6 +25,8 @@
 
 FD_PROTOTYPES_BEGIN
 
+#define FD_HASHES_LEAF_CACHE_BYTES (8UL<<20)
+
 /* First 32 bytes of a live account's LtHash XOF. */
 void
 fd_hashes_account_digest( uchar const pubkey[32], uchar const owner[32], ulong lamports, int executable,

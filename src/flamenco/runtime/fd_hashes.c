@@ -16,7 +16,9 @@ account_lthash_init( fd_blake3_t * b3,
 
   fd_blake3_init( b3 );
   fd_blake3_append( b3, &lamports, sizeof( ulong ) );
-  fd_blake3_append_cached( b3, data, data_len, cache );
+  ulong prefix = cache ? fd_ulong_min( data_len, FD_HASHES_LEAF_CACHE_BYTES ) : data_len;
+  fd_blake3_append_cached( b3, data, prefix, cache );
+  if( FD_UNLIKELY( prefix<data_len ) ) fd_blake3_append( b3, data+prefix, data_len-prefix );
   fd_blake3_append( b3, &executable_flag, sizeof( uchar ) );
   fd_blake3_append( b3, owner, FD_HASH_FOOTPRINT );
   fd_blake3_append( b3, pubkey, FD_HASH_FOOTPRINT );

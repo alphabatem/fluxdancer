@@ -145,13 +145,14 @@ main( int argc, char ** argv ) {
   write_key( 0, 10, 50, FD_DIFF_PATCH );
   write_key( 0, 50, -1, FD_DIFF_DELETE );
   write_key( 0, intra ? -1 : 10, 60, intra ? FD_DIFF_FULL : FD_DIFF_PATCH );
-  static uchar prior[(8UL<<20)+1UL], data[sizeof(prior)];
-  ulong const sizes[] = { 1UL<<19, 4264853UL, 8UL<<20, sizeof(prior) };
+  static uchar prior[FD_RUNTIME_ACC_SZ_MAX], data[sizeof(prior)];
+  ulong const sizes[] = { 1UL<<19, 4264853UL, 8UL<<20, (8UL<<20)+1UL, sizeof(prior) };
   for( ulong i=0; i<157; i++ ) data[16*i] = 1;
   fd_acc_t sparse = { .lamports=1, .prior_lamports=1, .data=data, .data_len=sizeof(data), .prior_data=prior, .prior_data_len=sizeof(prior) };
   for( ulong i=0; i<3UL*(sizeof(sizes)/sizeof(*sizes)); i++ ) {
     sparse.prior_data_len = sparse.data_len = sizes[i/3UL];
     prior[65536] = data[65536] = (uchar)i;
+    prior[sparse.data_len-1UL] = data[sparse.data_len-1UL] = (uchar)i;
     ulong head = read_word( 256UL );
     fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
     FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+32UL+76UL+157UL*9UL, 8UL ) );
