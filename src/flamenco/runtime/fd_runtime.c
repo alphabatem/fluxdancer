@@ -1299,7 +1299,7 @@ fd_runtime_commit_txn( fd_runtime_t *      runtime,
   if( FD_UNLIKELY( fd_bank_report_runtime_diffs( bank ) ) ) fd_event_runtime_txn_emit( txn_in, txn_out, bank );
 
   if( FD_UNLIKELY( fd_diff_capture ) ) {
-    fd_diff_capture_txn( bank, runtime->accdb, txn_out, txn_in ? txn_in->index_in_slot : ULONG_MAX );
+    fd_diff_capture_txn( bank, runtime, txn_out, txn_in ? txn_in->index_in_slot : ULONG_MAX );
     if( fd_diff_capture && fd_diff_capture->txn && txn_out->err.is_committable )
       fd_diff_capture->txn( fd_diff_capture->ctx, runtime, bank, txn_in, txn_out );
   }
