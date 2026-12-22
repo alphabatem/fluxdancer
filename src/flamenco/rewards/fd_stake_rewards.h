@@ -44,7 +44,31 @@
 struct fd_stake_rewards;
 typedef struct fd_stake_rewards fd_stake_rewards_t;
 
+/* Replay-local cursor, independent of the payout iterator.  Zero before first use. */
+struct fd_stake_rewards_lookahead {
+  fd_stake_rewards_t const * rewards;
+  ulong  seq;
+  ushort fork_idx;
+  uint   part;
+  uint   end;
+  uint   idx;
+};
+typedef struct fd_stake_rewards_lookahead fd_stake_rewards_lookahead_t;
+
 FD_PROTOTYPES_BEGIN
+
+int
+fd_stake_rewards_lookahead_init( fd_stake_rewards_lookahead_t * cursor,
+                                 fd_stake_rewards_t const *     rewards,
+                                 ushort                         fork_idx,
+                                 ulong                          next_height,
+                                 uint                           depth );
+
+/* Returned keys are borrowed until the next reward window mutation. */
+ulong
+fd_stake_rewards_lookahead_next( fd_stake_rewards_lookahead_t * cursor,
+                                 uchar const **                 keys,
+                                 ulong                          limit );
 
 /* fd_stake_rewards_align is used to get the alignment for the stake
    rewards structure. */

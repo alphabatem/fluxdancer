@@ -839,6 +839,12 @@ replay_block_start( fd_replay_tile_t * ctx,
   fd_runtime_block_execute_prepare( ctx->banks, bank, ctx->accdb, ctx->runtime_stack, ctx->capture_ctx, &is_epoch_boundary );
   FD_CHECK_CRIT( !is_epoch_boundary || FD_FEATURE_ACTIVE_BANK( bank, alpenglow ), "alpenglow feature is not active" );
 
+  if( FD_UNLIKELY( bank->stake_rewards_fork_id!=USHORT_MAX && ctx->reward_interval &&
+                   fd_stake_rewards_lookahead_init( ctx->reward_cursor, fd_bank_stake_rewards_query( bank ),
+                                                    bank->stake_rewards_fork_id, bank->f.block_height+1UL, 4U ) ) )
+    ctx->reward_next = fd_long_max( ctx->reward_next, fd_tickcount() );
+  else ctx->reward_next = 0L;
+
   if( FD_LIKELY( !lthash_inband ) ) {
     fd_sched_block_start_writes( ctx->sched, bank_idx, fd_type_pun_const( ctx->lthash_rec->keys ), ctx->lthash_rec->cnt );
     bank->lthash_rec  = NULL;
@@ -3864,6 +3870,15 @@ after_credit( fd_replay_tile_t *  ctx,
   }
 
   ctx->execrp_idle_cnt++;
+
+  /* Only issue speculative reads when replay has no runnable work. */
+  if( FD_UNLIKELY( ctx->reward_next && fd_tickcount()>=ctx->reward_next ) ) {
+    uchar const * keys[32];
+    ulong cnt = fd_stake_rewards_lookahead_next( ctx->reward_cursor, keys, 32UL );
+    ctx->reward_next = cnt==32UL ? fd_tickcount()+ctx->reward_interval : 0L;
+    for( ulong i=0UL; i<cnt; i++ ) fd_accdb_readahead_prefix( ctx->accdb, keys[i], FD_STAKE_STATE_SZ );
+    if( cnt ) *charge_busy = 1;
+  }
 }
 
 static int
@@ -3936,6 +3951,9 @@ process_exec_task_done( fd_replay_tile_t *          ctx,
 
       txn_info->tick_load_start        = msg->txn_exec->tick_load_start;
       txn_info->tick_check_start       = msg->txn_exec->tick_check_start;
+      if( FD_UNLIKELY( ctx->reward_next && txn_info->tick_check_start!=LONG_MAX &&
+                       txn_info->tick_check_start-txn_info->tick_load_start>ctx->reward_interval ) )
+        ctx->reward_next = fd_tickcount()+ctx->reward_interval;
       txn_info->tick_exec_start        = msg->txn_exec->tick_exec_start;
       txn_info->tick_commit_start      = msg->txn_exec->tick_commit_start;
       txn_info->tick_commit_end        = msg->txn_exec->tick_commit_end;
@@ -5089,7 +5107,10 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->leader_stats.slot = ULONG_MAX;
   ctx->sched = fd_sched_join( fd_sched_new( sched_mem, ctx->rng, tile->replay.sched_depth, tile->replay.max_live_slots, ctx->max_shreds_per_block, ctx->max_txn_per_slot, fd_topo_tile_name_cnt( topo, "execrp" ) ) );
   FD_TEST( ctx->sched );
+  *ctx->reward_cursor = (fd_stake_rewards_lookahead_t){0};
+  ctx->reward_next = ctx->reward_interval = 0L;
   if( accdb_sleep && tile->replay.diff_shadow_path[0] ) {
+    ctx->reward_interval = (long)(2500000.0*fd_tempo_tick_per_ns( NULL ));
     fd_sched_set_lthash_speculation( ctx->sched, 0 );
     fd_sched_set_sigverify_group( ctx->sched, FD_SCHED_SIGVERIFY_SIG_PARA );
   }
@@ -5352,6 +5373,11 @@ populate_allowed_fds( fd_topo_t const *      topo,
   return out_cnt;
 }
 
+static inline long
+reward_deadline( fd_replay_tile_t * ctx ) {
+  return ctx->reward_next && !ctx->halt_replay ? ctx->reward_next : LONG_MAX;
+}
+
 static inline void
 during_housekeeping( fd_replay_tile_t * ctx ) {
   wait_info_publish( ctx );
@@ -5401,6 +5427,7 @@ during_housekeeping( fd_replay_tile_t * ctx ) {
 
 #define STEM_CALLBACK_METRICS_WRITE       metrics_write
 #define STEM_CALLBACK_AFTER_CREDIT        after_credit
+#define STEM_CALLBACK_NEXT_DEADLINE       reward_deadline
 #define STEM_CALLBACK_BEFORE_FRAG         before_frag
 #define STEM_CALLBACK_RETURNABLE_FRAG     returnable_frag
 #define STEM_CALLBACK_DURING_HOUSEKEEPING during_housekeeping
