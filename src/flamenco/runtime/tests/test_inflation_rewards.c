@@ -1913,19 +1913,37 @@ test_hash_rewards_into_partitions( void ) {
   }
   fd_stake_rewards_fini( sr, fork_idx );
 
+  fd_stake_rewards_lookahead_t cursor[1] = {0};
+  fd_stake_rewards_lookahead_t rolling[1] = {0};
+  uchar const * ahead[32];
+  ulong pos = 0UL, cnt = 0UL;
+  uchar const * key;
+  FD_TEST( !fd_stake_rewards_lookahead_init( cursor, sr, fork_idx, 99UL, 2U ) );
   ulong total_count = 0UL, total_lamports = 0UL;
   for( uint p=0U; p<num_partitions; p++ ) {
+    FD_TEST( fd_stake_rewards_lookahead_init( rolling, sr, fork_idx, 100UL+p, 4U ) );
+    if( !(p%2U) ) FD_TEST( fd_stake_rewards_lookahead_init( cursor, sr, fork_idx, 100UL+p, 2U ) );
     for( fd_stake_rewards_iter_init( sr, fork_idx, p );
          !fd_stake_rewards_iter_done( sr );
          fd_stake_rewards_iter_next( sr, fork_idx ) ) {
       fd_pubkey_t pubkey; ulong lamports, credits_observed;
       fd_stake_rewards_iter_ele( sr, fork_idx, &pubkey, &lamports, &credits_observed, NULL );
+      FD_TEST( fd_stake_rewards_lookahead_next( cursor, &key, 1UL )==1UL );
+      FD_TEST( !memcmp( key, pubkey.uc, 32UL ) );
+      if( pos==cnt ) {
+        cnt = fd_stake_rewards_lookahead_next( rolling, ahead, 32UL );
+        pos = 0UL;
+      }
+      FD_TEST( pos<cnt && !memcmp( ahead[pos], pubkey.uc, 32UL ) );
+      pos++;
       total_count++;
       total_lamports += lamports;
     }
+    if( p%2U || p+1U==num_partitions ) FD_TEST( !fd_stake_rewards_lookahead_next( cursor, &key, 1UL ) );
   }
 
   FD_TEST( total_count    == 12345UL );
+  FD_TEST( pos==cnt && !fd_stake_rewards_lookahead_next( rolling, ahead, 32UL ) );
   FD_TEST( total_lamports == 12345UL * 12346UL / 2UL );
   FD_TEST( fd_stake_rewards_total_rewards( sr, fork_idx )   == total_lamports  );
   FD_TEST( fd_stake_rewards_num_partitions( sr, fork_idx )  == num_partitions  );
@@ -2114,6 +2132,7 @@ test_stake_rewards_two_buffer_cache( void ) {
 
   fd_hash_t parent_blockhash[ 3 ] = {{{0}}};
   ushort fork_idx[ 3 ];
+  fd_stake_rewards_lookahead_t cursor[1] = {0};
   for( ushort i=0U; i<3U; i++ ) {
     parent_blockhash[i].ul[0] = i;
     fork_idx[i] = fd_stake_rewards_init(
@@ -2141,8 +2160,13 @@ test_stake_rewards_two_buffer_cache( void ) {
     }
 
     fd_stake_rewards_fini( sr, fork_idx[i] );
+    if( !i ) FD_TEST( fd_stake_rewards_lookahead_init( cursor, sr, fork_idx[i], 100UL, 2U ) );
   }
 
+  uchar const * key;
+  FD_TEST( !fd_stake_rewards_lookahead_next( cursor, &key, 1UL ) );
+  FD_TEST( fd_stake_rewards_lookahead_init( cursor, sr, fork_idx[1], 101UL, 2U ) );
+  FD_TEST( fd_stake_rewards_lookahead_next( cursor, &key, 1UL )==1UL && FD_LOAD( ulong, key )==1UL );
   FD_TEST( fd_stake_rewards_window_lo( sr, fork_idx[0] )==UINT_MAX );
   FD_TEST( fd_stake_rewards_window_lo( sr, fork_idx[1] )==0U );
   FD_TEST( fd_stake_rewards_window_lo( sr, fork_idx[2] )==0U );

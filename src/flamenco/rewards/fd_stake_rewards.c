@@ -533,6 +533,47 @@ fd_stake_rewards_fini( fd_stake_rewards_t * stake_rewards,
   buf_trim( stake_rewards, buf_idx );
 }
 
+int
+fd_stake_rewards_lookahead_init( fd_stake_rewards_lookahead_t * cursor,
+                                 fd_stake_rewards_t const *     rewards,
+                                 ushort                         fork_idx,
+                                 ulong                          next_height,
+                                 uint                           depth ) {
+  fork_info_t const * f = get_fork_info( rewards, fork_idx );
+  ulong part = next_height-f->starting_block_height;
+  if( !f->ready || f->buf_idx==UINT_MAX || part<f->win_lo || part>f->win_hi ) return 0;
+
+  ulong seq = get_buf_seqs( rewards )[f->buf_idx];
+  if( cursor->rewards!=rewards || cursor->seq!=seq || cursor->part<part ) {
+    *cursor = (fd_stake_rewards_lookahead_t){ .rewards=rewards, .seq=seq, .fork_idx=fork_idx, .part=(uint)part, .idx=UINT_MAX };
+  }
+  cursor->end = (uint)fd_ulong_min( f->win_hi+1UL, part+depth );
+  return cursor->part<cursor->end;
+}
+
+ulong
+fd_stake_rewards_lookahead_next( fd_stake_rewards_lookahead_t * cursor,
+                                 uchar const **                 keys,
+                                 ulong                          limit ) {
+  fd_stake_rewards_t const * rewards = cursor->rewards;
+  fork_info_t const * f = get_fork_info( rewards, cursor->fork_idx );
+  if( !f->ready || f->buf_idx==UINT_MAX || get_buf_seqs( rewards )[f->buf_idx]!=cursor->seq ) return 0UL;
+
+  uint const * heads = get_buf_partition_heads( rewards, f->buf_idx );
+  partition_ele_t const * buf = get_buf( rewards, f->buf_idx );
+  ulong cnt = 0UL;
+  while( cnt<limit && cursor->part<cursor->end ) {
+    if( cursor->idx==UINT_MAX ) cursor->idx = heads[cursor->part];
+    if( cursor->idx!=UINT_MAX ) {
+      partition_ele_t const * ele = buf + cursor->idx;
+      keys[cnt++] = ele->pubkey.uc;
+      cursor->idx = ele->next;
+    }
+    if( cursor->idx==UINT_MAX ) cursor->part++;
+  }
+  return cnt;
+}
+
 void
 fd_stake_rewards_iter_init( fd_stake_rewards_t * stake_rewards,
                             ushort               fork_idx,
