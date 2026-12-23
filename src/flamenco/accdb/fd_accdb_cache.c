@@ -60,14 +60,16 @@ fd_accdb_cache_class_cnt( ulong   cache_footprint,
      density-based distribution.  Phase 3 then distributes any remaining
      budget by density. */
 
-  static const ulong ws_target[ FD_ACCDB_CACHE_CLASS_CNT ] = {
+  /* On the 4 GiB observer, trade 32 large lines for frequently reused token accounts. */
+  ulong shift = cache_footprint==(4UL<<30) && min_reserved==FD_ACCDB_CACHE_MIN_RESERVED_TXN ? 32UL : 0UL;
+  ulong const ws_target[ FD_ACCDB_CACHE_CLASS_CNT ] = {
     16384UL,  /* class 0: p99 ~13.4K, ample headroom (small slots) */
-    13000UL,  /* class 1: p99 ~10.4K */
+    13000UL + shift*fd_accdb_cache_slot_sz[6]/fd_accdb_cache_slot_sz[1],
      4096UL,  /* class 2: p99  ~3.2K */
      3072UL,  /* class 3: p99  ~2.0K, was undersized at 1.3K */
      1800UL,  /* class 4: p99  ~1.0K, needs headroom for pre-evict to keep up */
       512UL,  /* class 5: p99    ~66, was wastefully sized at 1.3K */
-      704UL,  /* class 6: p99   ~212 */
+      704UL - shift,  /* class 6: p99   ~212 */
       544UL,  /* class 7: p99   ~179; staging covered by MIN_RESERVED */
   };
 
