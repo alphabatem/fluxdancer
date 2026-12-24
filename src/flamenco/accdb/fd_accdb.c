@@ -1793,6 +1793,15 @@ loc_readahead_batch( fd_accdb_t *          accdb,
   for( ulong k=0UL; k<miss_cnt; k++ ) loc_readahead_key( accdb, key[k], ra_sz );
 }
 
+void
+fd_accdb_readahead_cold( fd_accdb_t *          accdb,
+                          ulong                 cnt,
+                          uchar const * const * pubkeys,
+                          ulong                 data_len ) {
+  if( !loc_on( accdb ) ) return;
+  loc_readahead_batch( accdb, cnt, pubkeys, NULL, sizeof(fd_accdb_disk_meta_t)+data_len );
+}
+
 /* loc_acquire resolves an R miss in acquire: promote pubkey's L record
    or confirm it is absent.  Returns the acc_pool index of the version
    fork sees, UINT_MAX if none, or LOC_ACQ_WAIT if acc_pool is empty
