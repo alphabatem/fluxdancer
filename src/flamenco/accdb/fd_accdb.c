@@ -3200,6 +3200,11 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
 
   /* Walk each chain to the version this fork sees */
   for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
+    if( FD_UNLIKELY( loc_on( accdb ) ) ) {
+      /* A promoted rooted copy may precede a visible unrooted version. */
+      acc[ i ] = r_walk( accdb, fork, fork_id.val, root_generation, pubkeys[ i ], map_idx[ i ] );
+      continue;
+    }
     uint a = acc[ i ];
     while( a!=UINT_MAX ) {
       fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
@@ -3217,12 +3222,6 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
         continue;
       }
       a = next;
-    }
-    if( FD_UNLIKELY( loc_on( accdb ) ) ) {
-      /* R walks newest first; with L a rooted copy may sit ahead of a
-         visible unrooted version ("Order").  Misses resolve via L below,
-         together. */
-      a = r_walk( accdb, fork, fork_id.val, root_generation, pubkeys[ i ], map_idx[ i ] );
     }
     acc[ i ] = a;
   }
@@ -4059,26 +4058,33 @@ fd_accdb_probe_pd_this_fork( fd_accdb_t *       accdb,
 }
 
 ulong
+fd_accdb_lamports_and_len( fd_accdb_t *       accdb,
+                           fd_accdb_fork_id_t fork_id,
+                           uchar const *      pubkey,
+                           ulong *            data_len ) {
+  EPOCH_ENTER();
+  ulong lamports = 0UL; uint es = 0U, gen;
+  if( !visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen ) ) lamports = 0UL;
+  EPOCH_EXIT();
+  *data_len = lamports ? FD_ACCDB_SIZE_DATA( es ) : 0UL;
+  return lamports;
+}
+
+ulong
 fd_accdb_lamports( fd_accdb_t *       accdb,
                    fd_accdb_fork_id_t fork_id,
                    uchar const *      pubkey ) {
-  EPOCH_ENTER();
-  ulong lamports = 0UL; uint es, gen;
-  if( !visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen ) ) lamports = 0UL;
-  EPOCH_EXIT();
-  return lamports;
+  ulong len;
+  return fd_accdb_lamports_and_len( accdb, fork_id, pubkey, &len );
 }
 
 ulong
 fd_accdb_data_len( fd_accdb_t *       accdb,
                    fd_accdb_fork_id_t fork_id,
                    uchar const *      pubkey ) {
-  EPOCH_ENTER();
-  ulong lamports = 0UL; uint es = 0U, gen;
-  ulong result = 0UL;
-  if( visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen ) && lamports ) result = FD_ACCDB_SIZE_DATA( es );
-  EPOCH_EXIT();
-  return result;
+  ulong len;
+  fd_accdb_lamports_and_len( accdb, fork_id, pubkey, &len );
+  return len;
 }
 
 ulong

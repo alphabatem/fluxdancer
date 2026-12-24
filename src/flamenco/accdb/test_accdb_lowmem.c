@@ -367,6 +367,10 @@ test_snapshot( void ) {
   key_of( 5UL, pk[0] ); key_of( 2UL, pk[1] ); key_of( 6UL, pk[2] ); key_of( n, pk[3] );
   ulong common = val_len( 2UL, 0UL ) + val_len( 6UL, 1UL );
   ulong live = g_shmem->acc_live;
+  ulong len;
+  FD_TEST( fd_accdb_lamports_and_len( accdb, root, pk[0], &len )==val_lamports( 5UL, 0UL ) && len==val_len( 5UL, 0UL ) );
+  FD_TEST( fd_accdb_lamports_and_len( accdb, inc,  pk[0], &len )==val_lamports( 5UL, 2UL ) && len==val_len( 5UL, 2UL ) );
+  FD_TEST( !fd_accdb_lamports_and_len( accdb, inc, pk[3], &len ) && !len );
   FD_TEST( !fd_accdb_data_len_sum( accdb, root, 0UL, NULL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, inc,  4UL, keys )==common+val_len( 5UL, 2UL ) );
