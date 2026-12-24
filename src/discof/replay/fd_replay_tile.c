@@ -3875,7 +3875,7 @@ after_credit( fd_replay_tile_t *  ctx,
   if( FD_UNLIKELY( ctx->reward_next && fd_tickcount()>=ctx->reward_next ) ) {
     uchar const * keys[32];
     ulong cnt = fd_stake_rewards_lookahead_next( ctx->reward_cursor, keys, 32UL );
-    ctx->reward_next = cnt==32UL ? fd_tickcount()+ctx->reward_interval : 0L;
+    ctx->reward_next = cnt==32UL ? fd_tickcount()+fd_stake_rewards_lookahead_delay( ctx->reward_cursor, ctx->reward_interval ) : 0L;
     for( ulong i=0UL; i<cnt; i++ ) fd_accdb_readahead_prefix( ctx->accdb, keys[i], FD_STAKE_STATE_SZ );
     if( cnt ) *charge_busy = 1;
   }
