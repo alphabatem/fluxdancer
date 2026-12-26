@@ -3168,6 +3168,23 @@ background_compact( fd_accdb_t * accdb,
 #define RESERVATION_TYPE_MAYBE_PROGRAMDATA (1)
 #define RESERVATION_TYPE_ALREADY_RESERVED  (2)
 
+static inline void
+prefetch_chains( fd_accdb_t *          accdb,
+                 ulong                 cnt,
+                 uchar const * const * pubkeys,
+                 uint *                map_idx,
+                 uint *                heads ) {
+  for( ulong i=0UL; i<cnt; i++ ) {
+    map_idx[ i ] = (uint)( fd_hash32( pubkeys[ i ], accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
+    __builtin_prefetch( &accdb->acc_map[ map_idx[ i ] ], 0, 3 );
+  }
+  for( ulong i=0UL; i<cnt; i++ ) {
+    uint a = FD_VOLATILE_CONST( accdb->acc_map[ map_idx[ i ] ] );
+    if( heads ) heads[ i ] = a;
+    if( FD_LIKELY( a!=UINT_MAX ) ) __builtin_prefetch( &accdb->acc_pool[ a ], 0, 3 );
+  }
+}
+
 static void
 fd_accdb_acquire_inner( fd_accdb_t *          accdb,
                         fd_accdb_fork_id_t    fork_id,
@@ -3198,14 +3215,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   /* Prefetch chain heads, then accmetas */
   uint acc     [ FD_ACCDB_MAX_ACQUIRE_CNT ];  /* the version found (UINT_MAX: none) */
   uint map_idx [ FD_ACCDB_MAX_ACQUIRE_CNT ];
-  for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
-    map_idx[ i ] = (uint)( fd_hash32( pubkeys[ i ], accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
-    __builtin_prefetch( &accdb->acc_map[ map_idx[ i ] ], 0, 3 );
-  }
-  for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
-    acc[ i ] = FD_VOLATILE_CONST( accdb->acc_map[ map_idx[ i ] ] );
-    if( FD_LIKELY( acc[ i ]!=UINT_MAX ) ) __builtin_prefetch( &accdb->acc_pool[ acc[ i ] ], 0, 3 );
-  }
+  prefetch_chains( accdb, pubkeys_cnt, pubkeys, map_idx, acc );
 
   /* Walk each chain to the version this fork sees */
   for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
@@ -3235,10 +3245,14 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     acc[ i ] = a;
   }
 
+  uchar hinted[ FD_ACCDB_MAX_ACQUIRE_CNT ];
+  ulong miss_cnt = 0UL;
   if( FD_UNLIKELY( loc_on( accdb ) ) ) {
     loc_readahead_batch( accdb, pubkeys_cnt, pubkeys, acc, sizeof(fd_accdb_disk_meta_t)+ra_data );
     for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
-      if( FD_LIKELY( acc[ i ]!=UINT_MAX ) ) continue;
+      hinted[ i ] = (uchar)(acc[ i ]==UINT_MAX);
+      if( FD_LIKELY( !hinted[ i ] ) ) continue;
+      miss_cnt++;
       uint a;
       for(;;) {
         a = loc_acquire( accdb, fork, fork_id, pubkeys[ i ], map_idx[ i ] );
@@ -3396,6 +3410,8 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
       fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc[ cold[ k ] ] ];
       ulong sz = rec_sz( m->executable_size );
       if( !m->lamports || (!k && sz<=chunk_sz) ) continue;
+      /* Phase 1 already requested small records in a multi-miss batch. */
+      if( miss_cnt>1UL && hinted[ cold[ k ] ] && sz<=sizeof(fd_accdb_disk_meta_t)+ra_data ) continue;
       ulong off = fd_accdb_acc_offset( m );
       for( ulong j=0UL; j<sz; j+=chunk_sz )
         readahead( accdb->fd, (long)(off+j), fd_ulong_min( sz-j, chunk_sz ) );
@@ -4108,9 +4124,10 @@ fd_accdb_data_len_sum( fd_accdb_t *          accdb,
   EPOCH_ENTER();
   fd_accdb_fork_t const * fork = &accdb->fork_pool[ fork_id.val ];
   uint root_generation = accdb->fork_pool[ FD_VOLATILE_CONST( accdb->shmem->root_fork_id ).val ].shmem->generation;
+  uint map_idx[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
+  prefetch_chains( accdb, cnt, pubkeys, map_idx, NULL );
   for( ulong i=0UL; i<cnt; i++ ) {
-    uint idx = (uint)( fd_hash32( pubkeys[i], accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
-    uint a = r_walk( accdb, fork, fork_id.val, root_generation, pubkeys[i], idx );
+    uint a = r_walk( accdb, fork, fork_id.val, root_generation, pubkeys[i], map_idx[i] );
     if( FD_UNLIKELY( a==UINT_MAX ) ) { miss[ miss_cnt++ ] = pubkeys[i]; continue; }
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
     if( FD_VOLATILE_CONST( m->lamports ) ) sum += FD_ACCDB_SIZE_DATA( FD_VOLATILE_CONST( m->executable_size ) );

@@ -175,14 +175,17 @@ test_churn( void ) {
     }
     if( i0 & 1UL ) fd_accdb_acquire_with_hint( accdb, root, 32UL, pks, wr, acc, 200UL );
     else           fd_accdb_acquire( accdb, root, 32UL, pks, wr, acc );
+    ulong sum = 0UL;
     for( ulong k=0UL; k<32UL; k++ ) {
       ulong i = ( i0 + k*613UL ) % n;
       if( ver[ i ]==ULONG_MAX ) { FD_TEST( !acc[ k ].lamports ); continue; }
       FD_TEST( acc[ k ].lamports==val_lamports( i, ver[ i ] ) );
       FD_TEST( acc[ k ].data_len==val_len( i, ver[ i ] ) );
+      sum += acc[ k ].data_len;
       for( ulong b=0UL; b<acc[ k ].data_len; b++ ) FD_TEST( acc[ k ].data[ b ]==val_byte( i, ver[ i ], b ) );
     }
     fd_accdb_release( accdb, 32UL, acc );
+    FD_TEST( fd_accdb_data_len_sum( accdb, root, 32UL, pks )==sum );
     bg( accdb );
   }
   ulong ra = fd_accdb_shmetrics( accdb )->loc_readaheads - ra0;
