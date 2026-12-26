@@ -129,8 +129,9 @@ fd_accdb_join( void * shaccdb );
    accordingly, the same way it does for in-shmem joiner_epochs[].
 
    Only fd_accdb_read_one_nocache, fd_accdb_read_one_meta, fd_accdb_exists,
-   fd_accdb_lamports, fd_accdb_data_len, and fd_accdb_metrics are supported
-   on a readonly join; any other API is undefined behavior. */
+   fd_accdb_lamports, fd_accdb_lamports_and_len, fd_accdb_data_len,
+   and fd_accdb_metrics are supported on a readonly join.
+   Any other API is undefined behavior. */
 
 fd_accdb_t *
 fd_accdb_join_readonly( void *             ljoin,
@@ -388,6 +389,13 @@ fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
 void
 fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap );
 
+/* Hint a cold batch directly from the disk index, up to FD_ACCDB_MAX_TX_ACCOUNT_LOCKS keys. */
+void
+fd_accdb_readahead_cold( fd_accdb_t *          accdb,
+                          ulong                 cnt,
+                          uchar const * const * pubkeys,
+                          ulong                 data_len );
+
 void
 fd_accdb_acquire_a( fd_accdb_t *          accdb,
                     fd_accdb_fork_id_t    fork_id,
@@ -564,6 +572,13 @@ fd_accdb_read_one_meta( fd_accdb_t *       accdb,
                         uchar const *      pubkey,
                         uchar *            out_owner,
                         ulong *            out_data_len );
+
+/* Read both values from the same visible version. Absent accounts yield zeroes. */
+ulong
+fd_accdb_lamports_and_len( fd_accdb_t *       accdb,
+                           fd_accdb_fork_id_t fork_id,
+                           uchar const *      pubkey,
+                           ulong *            data_len );
 
 /* fd_accdb_lamports returns the lamports of the account at fork_id, or
    zero if the account does not exist. */

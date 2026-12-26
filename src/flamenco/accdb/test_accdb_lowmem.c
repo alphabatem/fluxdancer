@@ -175,14 +175,17 @@ test_churn( void ) {
     }
     if( i0 & 1UL ) fd_accdb_acquire_with_hint( accdb, root, 32UL, pks, wr, acc, 200UL );
     else           fd_accdb_acquire( accdb, root, 32UL, pks, wr, acc );
+    ulong sum = 0UL;
     for( ulong k=0UL; k<32UL; k++ ) {
       ulong i = ( i0 + k*613UL ) % n;
       if( ver[ i ]==ULONG_MAX ) { FD_TEST( !acc[ k ].lamports ); continue; }
       FD_TEST( acc[ k ].lamports==val_lamports( i, ver[ i ] ) );
       FD_TEST( acc[ k ].data_len==val_len( i, ver[ i ] ) );
+      sum += acc[ k ].data_len;
       for( ulong b=0UL; b<acc[ k ].data_len; b++ ) FD_TEST( acc[ k ].data[ b ]==val_byte( i, ver[ i ], b ) );
     }
     fd_accdb_release( accdb, 32UL, acc );
+    FD_TEST( fd_accdb_data_len_sum( accdb, root, 32UL, pks )==sum );
     bg( accdb );
   }
   ulong ra = fd_accdb_shmetrics( accdb )->loc_readaheads - ra0;
@@ -367,6 +370,13 @@ test_snapshot( void ) {
   key_of( 5UL, pk[0] ); key_of( 2UL, pk[1] ); key_of( 6UL, pk[2] ); key_of( n, pk[3] );
   ulong common = val_len( 2UL, 0UL ) + val_len( 6UL, 1UL );
   ulong live = g_shmem->acc_live;
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead_cold( accdb, 4UL, keys, 200UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>=reads+3UL && g_shmem->acc_live==live );
+  ulong len;
+  FD_TEST( fd_accdb_lamports_and_len( accdb, root, pk[0], &len )==val_lamports( 5UL, 0UL ) && len==val_len( 5UL, 0UL ) );
+  FD_TEST( fd_accdb_lamports_and_len( accdb, inc,  pk[0], &len )==val_lamports( 5UL, 2UL ) && len==val_len( 5UL, 2UL ) );
+  FD_TEST( !fd_accdb_lamports_and_len( accdb, inc, pk[3], &len ) && !len );
   FD_TEST( !fd_accdb_data_len_sum( accdb, root, 0UL, NULL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, inc,  4UL, keys )==common+val_len( 5UL, 2UL ) );
