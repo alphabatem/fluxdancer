@@ -2969,7 +2969,10 @@ background_compact( fd_accdb_t * accdb,
   ulong live_bytes = 0UL;
   ulong span = 0UL;
   while( span+sizeof(fd_accdb_disk_meta_t)<=want && live_cnt<IOV_MAX ) {
-    if( FD_UNLIKELY( span && req!=FD_VOLATILE_CONST( accdb->shmem->req.u ) ) ) break; /* service a new root or purge */
+    if( FD_UNLIKELY( span && req!=FD_VOLATILE_CONST( accdb->shmem->req.u ) ) ) {
+      accdb->compaction_ticks = 0L; /* resume after processing the root or purge */
+      break;
+    }
     /* Read ahead from the next header, skipping unread bodies of dead records. */
     if( FD_UNLIKELY( span+sizeof(fd_accdb_disk_meta_t)>end_off ) ) {
       ulong start = fd_ulong_max( span, end_off );
