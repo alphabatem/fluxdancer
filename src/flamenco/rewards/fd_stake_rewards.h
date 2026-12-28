@@ -74,6 +74,7 @@ fd_stake_rewards_lookahead_next( fd_stake_rewards_lookahead_t * cursor,
 static inline long
 fd_stake_rewards_lookahead_delay( fd_stake_rewards_lookahead_t const * cursor,
                                   long                                 interval ) {
+  if( cursor->part+3U<cursor->end ) return interval/4L;
   return cursor->part+2U<cursor->end ? interval/2L : interval;
 }
 

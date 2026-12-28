@@ -1919,10 +1919,11 @@ test_hash_rewards_into_partitions( void ) {
   ulong pos = 0UL, cnt = 0UL;
   uchar const * key;
   FD_TEST( !fd_stake_rewards_lookahead_init( cursor, sr, fork_idx, 99UL, 2U ) );
+  long const expected_delay[5] = { 25L, 25L, 50L, 100L, 100L };
   ulong total_count = 0UL, total_lamports = 0UL;
   for( uint p=0U; p<num_partitions; p++ ) {
     FD_TEST( fd_stake_rewards_lookahead_init( rolling, sr, fork_idx, 100UL+p, 4U ) );
-    FD_TEST( fd_stake_rewards_lookahead_delay( rolling, 100L )==(p+2U<num_partitions ? 50L : 100L) );
+    FD_TEST( fd_stake_rewards_lookahead_delay( rolling, 100L )==expected_delay[p] );
     if( !(p%2U) ) FD_TEST( fd_stake_rewards_lookahead_init( cursor, sr, fork_idx, 100UL+p, 2U ) );
     for( fd_stake_rewards_iter_init( sr, fork_idx, p );
          !fd_stake_rewards_iter_done( sr );
