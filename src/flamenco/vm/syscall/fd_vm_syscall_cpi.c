@@ -36,6 +36,7 @@ Assumptions:
 - Account index_in_caller values are USHORT_MAX for missing accounts
   or valid indices into the caller instruction.
 - callee_instr->program_id is UCHAR_MAX if the program is not in the transaction.
+- caller_map is the caller's transaction-to-instruction index map.
 - instruction_accounts has room for FD_TXN_INSTR_ACCT_MAX entries.
 
 Parameters:
@@ -51,14 +52,13 @@ Returns:
 - instruction_accounts_cnt
 Populated with the instruction accounts with normalized permissions.
 
-TODO: is it possible to pass the transaction indexes of the accounts in?
-This would allow us to make some of these algorithms more efficient.
 */
 int
 fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
                            fd_exec_instr_ctx_t *    instr_ctx,
                            fd_pubkey_t const *      callee_program_id_pubkey,
                            fd_pubkey_t const        instr_acct_keys[ FD_TXN_INSTR_ACCT_MAX ],
+                           ushort const             caller_map[ MAX_TX_ACCOUNT_LOCKS ],
                            fd_instruction_account_t instruction_accounts[ FD_TXN_INSTR_ACCT_MAX ],
                            ulong *                  instruction_accounts_cnt,
                            fd_pubkey_t const *      signers,
@@ -66,9 +66,7 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
 
   /* De-duplicate the instruction accounts, using the same logic as Solana */
   ulong deduplicated_instruction_accounts_cnt = 0;
-  fd_instruction_account_t deduplicated_instruction_accounts[ FD_TXN_INSTR_ACCT_MAX ] = {0};
-  ulong duplicate_indicies_cnt                                                                     = 0;
-  ulong duplicate_indices[ FD_TXN_INSTR_ACCT_MAX ]                                    = {0};
+  fd_instruction_account_t deduplicated_instruction_accounts[ MAX_TX_ACCOUNT_LOCKS ];
   uchar dedup_idx[ MAX_TX_ACCOUNT_LOCKS ]; /* index_in_transaction -> deduplicated index, UCHAR_MAX if none */
   memset( dedup_idx, 0xff, sizeof(dedup_idx) );
 
@@ -113,7 +111,6 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
         return FD_EXECUTOR_INSTR_ERR_MISSING_ACC;
       }
 
-      duplicate_indices[duplicate_indicies_cnt++] = duplicate_index;
       fd_instruction_account_t * instruction_account = &deduplicated_instruction_accounts[duplicate_index];
       instruction_account->is_signer   = !!(instruction_account->is_signer   | callee_instr->accounts[i].is_signer);
       instruction_account->is_writable = !!(instruction_account->is_writable | callee_instr->accounts[i].is_writable);
@@ -121,9 +118,7 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
       /* In the case where the callee instruction is NOT a duplicate, we need to
          create the deduplicated_instruction_accounts fd_instruction_account_t object. */
 
-      /* Add the instruction account to the duplicate indices array */
       dedup_idx[ index_in_transaction ] = (uchar)deduplicated_instruction_accounts_cnt;
-      duplicate_indices[duplicate_indicies_cnt++] = deduplicated_instruction_accounts_cnt;
 
       /* Initialize the instruction account in the deduplicated_instruction_accounts array */
       fd_instruction_account_t * instruction_account = &deduplicated_instruction_accounts[deduplicated_instruction_accounts_cnt++];
@@ -138,8 +133,7 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
   /* The callee program must be one of the transaction accounts.  Agave
      checks this before the privilege checks below.
      https://github.com/anza-xyz/agave/blob/v4.5.0/program-runtime/src/invoke_context.rs#L466-L472 */
-  ulong program_idx_in_txn = fd_runtime_find_index_of_account( instr_ctx->txn_out, callee_program_id_pubkey );
-  if( FD_UNLIKELY( program_idx_in_txn==ULONG_MAX ) ) {
+  if( FD_UNLIKELY( callee_instr->program_id==UCHAR_MAX ) ) {
     FD_BASE58_ENCODE_32_BYTES( callee_program_id_pubkey->uc, id_b58 );
     fd_log_collector_msg_many( instr_ctx, 2, "Unknown program ", 16UL, id_b58, id_b58_len );
     FD_TXN_ERR_FOR_LOG_INSTR( instr_ctx->txn_out, FD_EXECUTOR_INSTR_ERR_MISSING_ACC, instr_ctx->txn_out->err.exec_err_idx );
@@ -179,8 +173,8 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
 
   /* Copy the accounts with their normalized permissions over to the final instruction_accounts array,
      and set the callee_instr acct_flags. */
-  for (ulong i = 0; i < duplicate_indicies_cnt; i++) {
-    ulong duplicate_index = duplicate_indices[i];
+  for( ulong i=0UL; i<callee_instr->acct_cnt; i++ ) {
+    ulong duplicate_index = dedup_idx[ callee_instr->accounts[i].index_in_transaction ];
 
     /* Failing this condition is technically impossible, but it is probably safest to keep this in
        so that we throw InstructionError::NotEnoughAccountKeys at the same point at Solana does,
@@ -199,16 +193,14 @@ fd_vm_prepare_instruction( fd_instr_info_t *        callee_instr,
   /* The callee program must also be one of the caller instruction
      accounts.
      https://github.com/anza-xyz/agave/blob/v4.5.0/program-runtime/src/invoke_context.rs#L379-L392 */
-  ushort caller_map[ MAX_TX_ACCOUNT_LOCKS ];
-  fd_exec_instr_ctx_instr_account_map( instr_ctx, caller_map );
-  if( FD_UNLIKELY( caller_map[ program_idx_in_txn ]==USHORT_MAX ) ) {
+  if( FD_UNLIKELY( caller_map[ callee_instr->program_id ]==USHORT_MAX ) ) {
     FD_BASE58_ENCODE_32_BYTES( callee_program_id_pubkey->uc, id_b58 );
     fd_log_collector_msg_many( instr_ctx, 2, "Unknown program ", 16UL, id_b58, id_b58_len );
     FD_TXN_ERR_FOR_LOG_INSTR( instr_ctx->txn_out, FD_EXECUTOR_INSTR_ERR_MISSING_ACC, instr_ctx->txn_out->err.exec_err_idx );
     return FD_EXECUTOR_INSTR_ERR_MISSING_ACC;
   }
 
-  *instruction_accounts_cnt = duplicate_indicies_cnt;
+  *instruction_accounts_cnt = callee_instr->acct_cnt;
 
   return 0;
 }
