@@ -396,7 +396,7 @@ typedef struct fd_rdisp_ptxn fd_rdisp_ptxn_t;
 #define ACCT_INFO_CACHED UINT_MAX
 FD_STATIC_ASSERT( ((FD_RDISP_MAX_DEPTH<<8)|0xFFUL)<(ulong)ACCT_INFO_CACHED, acct_info_cached ); /* no edge_t is the mark */
 
-struct acct_info {
+struct __attribute__((aligned(64))) acct_info {
   /* key, next, and prev are the map_chain fields. Used in the ACTIVE
      and CACHED states.  next and prev set to 0 when in the FREE state.
      Element 0 is a sentinel and isn't inserted to the free_acct_dlist,
