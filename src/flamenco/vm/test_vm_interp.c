@@ -417,6 +417,20 @@ test_trace_notrace_parity( fd_exec_instr_ctx_t * instr_ctx ) {
                            sizeof(prog_lddw_div0)/sizeof(ulong), NULL,
                            FD_VM_ERR_EBPF_DIVIDE_BY_ZERO, 0UL, instr_ctx );
 
+  for( ulong v=FD_SBPF_V0; v<=FD_SBPF_V3; v++ ) {
+    ulong st = FD_VM_SBPF_MOVE_MEMORY_IX_CLASSES( v ) ? 0x9fUL : FD_SBPF_OP_STXDW;
+    ulong ld = FD_VM_SBPF_MOVE_MEMORY_IX_CLASSES( v ) ? 0x9cUL : FD_SBPF_OP_LDXDW;
+    ulong pairs[] = {
+      fd_vm_instr( st, 10UL,  2UL, -16, 0U ),
+      fd_vm_instr( st, 10UL,  3UL,  -8, 0U ),
+      fd_vm_instr( ld,  4UL, 10UL, -16, 0U ),
+      fd_vm_instr( ld,  0UL, 10UL,  -8, 0U ),
+      fd_vm_instr( FD_SBPF_OP_EXIT, 0UL, 0UL, 0, 0U ),
+    };
+    assert_trace_notrace_eq( "memory-pairs", v, 5UL, pairs, 5UL, NULL, FD_VM_SUCCESS, 0x33UL, instr_ctx );
+    assert_trace_notrace_eq( "memory-limit", v, 1UL, pairs, 5UL, NULL, FD_VM_ERR_EBPF_EXCEEDED_MAX_INSTRUCTIONS, 0UL, instr_ctx );
+  }
+
   FD_LOG_NOTICE(( "%-20s PASS", "trace-notrace-eq" ));
 }
 

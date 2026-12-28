@@ -84,8 +84,18 @@
 # define INTERP_NEXT                                                                                                \
   if( FD_UNLIKELY( pc>=block_text_limit ) ) goto sigtext_or_sigcost; /* Note: untaken branches don't consume BTB */ \
   INTERP_DISPATCH
+  /* Consecutive 64-bit accesses can reuse the current version's handler. */
+# define INTERP_MEM_END(opcode,sz) {                                    \
+    pc++;                                                              \
+    if( FD_UNLIKELY( pc>=block_text_limit ) ) goto sigtext_or_sigcost;  \
+    uchar prev = (uchar)instr;                                         \
+    instr = text[ pc ];                                                \
+    if( (sz)==8UL && (uchar)instr==prev ) goto interp_##opcode;         \
+    goto *version_interp_jump_table[ instr & 255UL ];                   \
+  }
 # else
 # define INTERP_NEXT goto interp_exec
+# define INTERP_MEM_END(opcode,sz) INTERP_INSTR_END
 # endif
 
 # define INTERP_INSTR_BEGIN(opcode) interp_##opcode:
@@ -190,7 +200,7 @@
       if( FD_UNLIKELY( !_haddr ) ) goto sigsegv;                                                                                     \
     }                                                                                                                                \
     REG_DST = ld_fn( _haddr );                                                                                                       \
-  } INTERP_INSTR_END
+  } INTERP_MEM_END(opcode,sz)
 
 # define INTERP_ST_IMM(opcode, sz, st_fn, val_expr)                                                                                  \
   INTERP_INSTR_BEGIN(opcode) {                                                                                                       \
@@ -205,7 +215,7 @@
       if( FD_UNLIKELY( !_haddr ) ) goto sigsegv;                                                                                     \
     }                                                                                                                                \
     st_fn( _haddr, (val_expr) );                                                                                                     \
-  } INTERP_INSTR_END
+  } INTERP_MEM_END(opcode,sz)
 
 # define INTERP_ST_REG(opcode, sz, st_fn, cast_t)                                                                                    \
   INTERP_INSTR_BEGIN(opcode) {                                                                                                       \
@@ -220,7 +230,7 @@
       if( FD_UNLIKELY( !_haddr ) ) goto sigsegv;                                                                                     \
     }                                                                                                                                \
     st_fn( _haddr, (cast_t)REG_SRC );                                                                                                \
-  } INTERP_INSTR_END
+  } INTERP_MEM_END(opcode,sz)
 
 /* Instruction that executes stmt without changing control flow */
 # define INTERP_ALU(opcode, stmt) \
@@ -618,6 +628,7 @@ interp_halt:
 # undef INTERP_BRANCH_END
 # undef INTERP_BRANCH_BEGIN
 # undef INTERP_LDDW_EXTRA
+# undef INTERP_MEM_END
 # undef INTERP_INSTR_END
 # undef INTERP_INSTR_BEGIN
 # undef INTERP_NEXT
