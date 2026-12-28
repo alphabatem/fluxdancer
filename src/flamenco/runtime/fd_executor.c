@@ -1322,7 +1322,7 @@ fd_executor_txn_will_fail( fd_runtime_t *       runtime,
       keys[ cnt++ ] = txn_out->accounts.keys[ i ].uc;
     }
   }
-  ulong loaded_sz = fee_payer_dlen + fd_accdb_data_len_sum( accdb, fork_id, cnt, keys );
+  ulong loaded_sz = fee_payer_dlen + fd_accdb_prepare_data_len_sum( accdb, fork_id, cnt, keys );
   *out_loaded_sz = loaded_sz;
   return loaded_sz>txn_out->details.compute_budget.loaded_accounts_data_size_limit &&
          !fd_sysvar_instructions_offsets_overflow( TXN( txn_in->txn ) );

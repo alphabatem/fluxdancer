@@ -604,6 +604,13 @@ fd_accdb_data_len_sum( fd_accdb_t *          accdb,
                        ulong                 cnt,
                        uchar const * const * pubkeys );
 
+/* Same sum before an acquire. May cache rooted metadata on a writable join. */
+ulong
+fd_accdb_prepare_data_len_sum( fd_accdb_t *          accdb,
+                               fd_accdb_fork_id_t    fork_id,
+                               ulong                 cnt,
+                               uchar const * const * pubkeys );
+
 /* fd_accdb_reset clears in-memory index state and re-establishes pool
    joins.  Generation and request/completion counters are preserved.
    The on-disk file is not truncated.

@@ -1632,8 +1632,10 @@ r_walk( fd_accdb_t const *      accdb,
   return rooted;
 }
 
-/* find_visible finds the version of pubkey fork_id sees without
-   changing anything (read-only joins use it): an accmeta (its index
+static uint
+loc_promote( fd_accdb_t *, ulong *, ulong, fd_accdb_disk_meta_t const *, uint );
+
+/* find_visible finds the version of pubkey fork_id sees: an accmeta (its index
    returned), or, with a location table, an L record (UINT_MAX returned,
    *loc_off its offset, *hdr its header).  Neither: UINT_MAX with
    *loc_off ULONG_MAX.  The caller is in an epoch. */
@@ -1643,7 +1645,8 @@ find_visible( fd_accdb_t *           accdb,
               fd_accdb_fork_id_t     fork_id,
               uchar const *          pubkey,
               fd_accdb_disk_meta_t * hdr,
-              ulong *                loc_off ) {
+              ulong *                loc_off,
+              int                    warm ) {
   fd_accdb_fork_t const * fork    = &accdb->fork_pool[ fork_id.val ];
   uint                    map_idx = (uint)( fd_hash32( pubkey, accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
   *loc_off = ULONG_MAX;
@@ -1653,8 +1656,14 @@ find_visible( fd_accdb_t *           accdb,
     uint acc = r_walk( accdb, fork, fork_id.val, root_generation, pubkey, map_idx );
     if( FD_LIKELY( acc!=UINT_MAX || !loc_on( accdb ) ) ) return acc;
     ulong w;
-    if( !loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, hdr ) ) return UINT_MAX;
-    if( FD_LIKELY( !fd_accdb_loc_slot_dirty( w ) ) ) { *loc_off = fd_accdb_loc_slot_off( w ); return UINT_MAX; }
+    ulong * slot = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, hdr );
+    if( !slot ) return UINT_MAX;
+    if( FD_LIKELY( !fd_accdb_loc_slot_dirty( w ) ) ) {
+      *loc_off = fd_accdb_loc_slot_off( w );
+      /* Reuse small headers on acquire. Leave large records on the read-ahead path. */
+      if( warm && rec_sz( hdr->size )<=4096UL ) (void)loc_promote( accdb, slot, w, hdr, map_idx );
+      return UINT_MAX;
+    }
     /* DIRTY: the version is in R (being rooted under us); walk again */
     FD_SPIN_PAUSE();
     if( FD_UNLIKELY( !( k&1023UL ) ) ) {
@@ -3914,7 +3923,7 @@ fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
      it: read-only joins use this too). */
   fd_accdb_disk_meta_t hdr;
   ulong                loc_off;
-  uint                 acc_idx = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off );
+  uint                 acc_idx = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, 0 );
   fd_accdb_accmeta_t const * accmeta = acc_idx!=UINT_MAX ? &accdb->acc_pool[ acc_idx ] : NULL;
 
   int result = FD_ACCDB_READ_ONE_NOCACHE_MISS;
@@ -4023,10 +4032,11 @@ visible_meta( fd_accdb_t *       accdb,
               uchar const *      pubkey,
               ulong *            lamports,
               uint *             es,
-              uint *             gen ) {
+              uint *             gen,
+              int                warm ) {
   fd_accdb_disk_meta_t hdr;
   ulong                loc_off;
-  uint                 acc = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off );
+  uint                 acc = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, warm );
   if( FD_LIKELY( acc!=UINT_MAX ) ) {
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc ];
     *lamports = FD_VOLATILE_CONST( m->lamports );
@@ -4058,7 +4068,7 @@ fd_accdb_exists( fd_accdb_t *       accdb,
                  uchar const *      pubkey ) {
   EPOCH_ENTER();
   ulong lamports; uint es, gen;
-  int result = visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen ) && lamports;
+  int result = visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen, 0 ) && lamports;
   EPOCH_EXIT();
   return result;
 }
@@ -4072,7 +4082,7 @@ fd_accdb_probe_pd_this_fork( fd_accdb_t *       accdb,
                              ulong *            out_lamports ) {
   EPOCH_ENTER();
   ulong lamports = 0UL; uint es = 0U, gen = 0U;
-  int found     = visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen );
+  int found     = visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen, 0 );
   int gen_match = found && gen==accdb->fork_pool[ fork_id.val ].shmem->generation;
   EPOCH_EXIT();
 
@@ -4091,7 +4101,7 @@ fd_accdb_lamports_and_len( fd_accdb_t *       accdb,
                            ulong *            data_len ) {
   EPOCH_ENTER();
   ulong lamports = 0UL; uint es = 0U, gen;
-  if( !visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen ) ) lamports = 0UL;
+  if( !visible_meta( accdb, fork_id, pubkey, &lamports, &es, &gen, 0 ) ) lamports = 0UL;
   EPOCH_EXIT();
   *data_len = lamports ? FD_ACCDB_SIZE_DATA( es ) : 0UL;
   return lamports;
@@ -4114,11 +4124,12 @@ fd_accdb_data_len( fd_accdb_t *       accdb,
   return len;
 }
 
-ulong
-fd_accdb_data_len_sum( fd_accdb_t *          accdb,
-                       fd_accdb_fork_id_t    fork_id,
-                       ulong                 cnt,
-                       uchar const * const * pubkeys ) {
+static ulong
+data_len_sum( fd_accdb_t *          accdb,
+              fd_accdb_fork_id_t    fork_id,
+              ulong                 cnt,
+              uchar const * const * pubkeys,
+              int                   warm ) {
   FD_TEST( cnt<=FD_ACCDB_MAX_TX_ACCOUNT_LOCKS );
   uchar const * miss[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
   ulong miss_cnt = 0UL;
@@ -4139,7 +4150,7 @@ fd_accdb_data_len_sum( fd_accdb_t *          accdb,
     int prefetched = 0;
     for( ulong i=0UL; i<miss_cnt; i++ ) {
       ulong lamports; uint es, gen;
-      if( visible_meta( accdb, fork_id, miss[i], &lamports, &es, &gen ) && lamports ) sum += FD_ACCDB_SIZE_DATA( es );
+      if( visible_meta( accdb, fork_id, miss[i], &lamports, &es, &gen, warm ) && lamports ) sum += FD_ACCDB_SIZE_DATA( es );
       /* Give scheduler reads a chance to finish before requesting more headers. */
       if( !prefetched && i+2UL<miss_cnt && fd_histf_sum( accdb->metrics->disk_read_duration )-before>=20000UL ) {
         loc_readahead_batch( accdb, miss_cnt-i-1UL, miss+i+1UL, NULL, sizeof(fd_accdb_disk_meta_t) );
@@ -4149,6 +4160,16 @@ fd_accdb_data_len_sum( fd_accdb_t *          accdb,
   }
   EPOCH_EXIT();
   return sum;
+}
+
+ulong
+fd_accdb_data_len_sum( fd_accdb_t * accdb, fd_accdb_fork_id_t fork_id, ulong cnt, uchar const * const * pubkeys ) {
+  return data_len_sum( accdb, fork_id, cnt, pubkeys, 0 );
+}
+
+ulong
+fd_accdb_prepare_data_len_sum( fd_accdb_t * accdb, fd_accdb_fork_id_t fork_id, ulong cnt, uchar const * const * pubkeys ) {
+  return data_len_sum( accdb, fork_id, cnt, pubkeys, 1 );
 }
 
 #undef EPOCH_ENTER

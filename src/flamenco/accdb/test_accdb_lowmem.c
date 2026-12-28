@@ -385,6 +385,12 @@ test_snapshot( void ) {
   FD_TEST( fd_accdb_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, inc,  4UL, keys )==common+val_len( 5UL, 2UL ) );
   FD_TEST( g_shmem->acc_live==live );
+  FD_TEST( fd_accdb_prepare_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
+  reads = fd_accdb_metrics( accdb )->read_ops;
+  FD_TEST( fd_accdb_prepare_data_len_sum( accdb, inc, 4UL, keys )==common+val_len( 5UL, 2UL ) );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==reads );
+  check_acct( accdb, root, 2UL, 0UL );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==reads+1UL );
   ulong hint0 = fd_accdb_shmetrics( accdb )->loc_root_hint_hit;
   fd_accdb_advance_root( accdb, inc );
   bg( accdb );
