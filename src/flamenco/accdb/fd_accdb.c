@@ -149,6 +149,7 @@ struct __attribute__((aligned(FD_ACCDB_ALIGN))) fd_accdb_private {
 
   /* Compaction bounce buffer. */
   uchar * bounce;
+  uchar * carry;
   ulong   carry_off;
   ulong   carry_sz;
   ulong   carry_layer;
@@ -407,6 +408,7 @@ fd_accdb_new( void *              ljoin,
   accdb->evicting    = 0;
 
   accdb->bounce      = _bounce;
+  accdb->carry       = NULL;
   accdb->carry_off   = 0UL;
   accdb->carry_sz    = 0UL;
   accdb->carry_layer = 0UL;
@@ -2939,10 +2941,16 @@ background_compact( fd_accdb_t * accdb,
   ulong want  = fd_ulong_min( FD_ACCDB_BOUNCE_SZ, compact->write_offset-compact->compaction_offset );
   ulong carry = fd_ulong_if( accdb->carry_off==compact_base+compact->compaction_offset, fd_ulong_min( accdb->carry_sz, want ), 0UL );
   accdb->carry_sz = 0UL;
+  /* Drain complete records in place. Only a split record needs moving. */
+  uchar * bounce = accdb->bounce;
+  if( carry>=sizeof(fd_accdb_disk_meta_t) && rec_sz( ((fd_accdb_disk_meta_t const *)accdb->carry)->size )<=carry ) {
+    bounce = accdb->carry;
+    want   = carry;
+  } else if( carry ) memmove( bounce, accdb->carry, carry );
   ulong bytes_read = carry;
   while( bytes_read<want ) {
     long before = fd_log_wallclock();
-    long result = pread( accdb->fd, accdb->bounce+bytes_read, want-bytes_read, (long)(compact_base+compact->compaction_offset+bytes_read) );
+    long result = pread( accdb->fd, bounce+bytes_read, want-bytes_read, (long)(compact_base+compact->compaction_offset+bytes_read) );
     if( FD_UNLIKELY( -1==result && (errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK ) ) ) continue;
     else if( FD_UNLIKELY( -1==result ) ) FD_LOG_ERR(( "pread() failed (%d-%s)", errno, fd_io_strerror( errno ) ));
     else if( FD_UNLIKELY( !result ) ) FD_LOG_ERR(( "accounts database is corrupt, data expected at offset %lu with size %lu exceeded file extents",
@@ -2951,16 +2959,6 @@ background_compact( fd_accdb_t * accdb,
     fd_accdb_partition_read_bump( accdb, compact_base+compact->compaction_offset+bytes_read, (ulong)result );
     bytes_read += (ulong)result;
   }
-
-  ulong span = 0UL;
-  for(;;) {
-    if( FD_UNLIKELY( span+sizeof(fd_accdb_disk_meta_t)>bytes_read ) ) break;
-    ulong record_sz = sizeof(fd_accdb_disk_meta_t) + (ulong)( ((fd_accdb_disk_meta_t const *)(accdb->bounce+span))->size & FD_ACCDB_DISK_SIZE_MASK );
-    if( FD_UNLIKELY( span+record_sz>bytes_read ) ) break;
-    span += record_sz;
-  }
-  if( FD_UNLIKELY( !span ) ) FD_LOG_ERR(( "accounts database is corrupt, record at offset %lu larger than %lu bytes",
-                                          compact_base+compact->compaction_offset, FD_ACCDB_BOUNCE_SZ ));
 
   fd_accdb_accmeta_t * live_accmeta[ IOV_MAX ];
   ulong *              live_slot   [ IOV_MAX ];
@@ -2972,8 +2970,13 @@ background_compact( fd_accdb_t * accdb,
 
   ulong live_cnt = 0UL;
   ulong live_bytes = 0UL;
-  for( ulong off=0UL; off<span; ) {
-    fd_accdb_disk_meta_t const * meta = (fd_accdb_disk_meta_t const *)(accdb->bounce+off);
+  ulong span = 0UL;
+  while( span+sizeof(fd_accdb_disk_meta_t)<=bytes_read && live_cnt<IOV_MAX ) {
+    ulong off = span;
+    fd_accdb_disk_meta_t const * meta = (fd_accdb_disk_meta_t const *)(bounce+off);
+    ulong record_sz = rec_sz( meta->size );
+    if( FD_UNLIKELY( off+record_sz>bytes_read ) ) break;
+    span += record_sz;
 
     fd_accdb_accmeta_t * accmeta = NULL;
     ulong source_packed = 0UL;
@@ -2992,7 +2995,6 @@ background_compact( fd_accdb_t * accdb,
       acc_idx = next_idx;
     }
 
-    ulong record_sz = sizeof(fd_accdb_disk_meta_t) + (ulong)( meta->size & FD_ACCDB_DISK_SIZE_MASK );
     ulong src_off   = compact_base+compact->compaction_offset+off;
     ulong * lslot   = NULL;
     if( FD_UNLIKELY( loc_on( accdb ) ) ) {
@@ -3010,20 +3012,16 @@ background_compact( fd_accdb_t * accdb,
       live_cnt++;
       live_bytes += record_sz;
     }
-    off += record_sz;
-
-    if( FD_UNLIKELY( live_cnt==IOV_MAX ) ) {
-      span = off;
-      break;
-    }
   }
+  if( FD_UNLIKELY( !span ) ) FD_LOG_ERR(( "accounts database is corrupt, record at offset %lu larger than %lu bytes",
+                                          compact_base+compact->compaction_offset, FD_ACCDB_BOUNCE_SZ ));
 
   if( FD_LIKELY( live_cnt ) ) {
     ulong dest_base = allocate_next_compaction_write( accdb, live_bytes, dest_layer );
     ulong dst = dest_base;
     for( ulong i=0UL; i<live_cnt; i++ ) { live_dst[ i ] = dst; dst += live_sz[ i ]; }
 
-    for( ulong i=0UL; i<live_cnt; i++ ) iov[ i ] = (struct iovec){ .iov_base = accdb->bounce+live_src[ i ], .iov_len = live_sz[ i ] };
+    for( ulong i=0UL; i<live_cnt; i++ ) iov[ i ] = (struct iovec){ .iov_base = bounce+live_src[ i ], .iov_len = live_sz[ i ] };
     ulong written = 0UL; ulong iov_idx = 0UL;
     while( written<live_bytes ) {
       long before = fd_log_wallclock();
@@ -3086,7 +3084,7 @@ background_compact( fd_accdb_t * accdb,
       } else if( live_slot[ i ] && loc_on( accdb ) ) {
         /* A promote may have installed an accmeta with src since the
            scan: move it too */
-        loc_compact_move_cached( accdb, (fd_accdb_disk_meta_t const *)( accdb->bounce+live_src[ i ] ), src, live_dst[ i ] );
+        loc_compact_move_cached( accdb, (fd_accdb_disk_meta_t const *)( bounce+live_src[ i ] ), src, live_dst[ i ] );
       }
       if( FD_UNLIKELY( !live ) ) fd_accdb_shmem_bytes_freed( accdb->shmem, live_dst[ i ], live_sz[ i ] );
     }
@@ -3100,7 +3098,7 @@ background_compact( fd_accdb_t * accdb,
 #endif
 
   if( FD_LIKELY( span<bytes_read ) ) {
-    memmove( accdb->bounce, accdb->bounce+span, bytes_read-span );
+    accdb->carry       = bounce+span;
     accdb->carry_off   = compact_base+compact->compaction_offset;
     accdb->carry_sz    = bytes_read-span;
     accdb->carry_layer = src_layer;

@@ -752,7 +752,7 @@ fd_accdb_background( fd_accdb_t * accdb,
 void
 fd_accdb_note_reward_partition( fd_accdb_t * accdb );
 
-/* Minimum ticks between batches with one or two compactions pending. Zero disables pacing. */
+/* Minimum ticks between batches. Backlogs above two use a quarter interval during rewards with spare space, otherwise none. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );

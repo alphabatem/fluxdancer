@@ -277,11 +277,14 @@ test_reward_compaction( void ) {
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+200L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 0L, t, t ) );
   m->compactions_requested++;
-  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
-  m->compactions_requested--;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+24L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+25L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t+200L, t+201L ) );
   m->disk_current_bytes++;
   fd_accdb_note_reward_partition( accdb );
   FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
+  m->compactions_requested--;
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
   teardown( accdb, fd );
 }
