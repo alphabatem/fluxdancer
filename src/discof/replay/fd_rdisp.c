@@ -1685,6 +1685,8 @@ fd_rdisp_add_txn( fd_rdisp_t          *  disp,
     if( FD_LIKELY( alts ) )
       add_edges( disp, rtxn, alts+wa,            ra, lane, 0, 1, new_writable, ws+rs+wn+rn+wa );
   }
+  /* Favor earlier chains while keeping the account conflict score. */
+  rtxn->score *= (float)fd_uint_min( block->inserted_cnt+128U, 1024U ) * (1.0f/1024.0f);
   if( FD_UNLIKELY( rtxn->score>FD_RDISP_MAX_SCORE ) ) rtxn->score=FD_RDISP_MAX_SCORE;
 
   if( FD_UNLIKELY( serializing | block->last_insert_was_serializing ) ) {
