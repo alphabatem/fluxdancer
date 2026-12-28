@@ -348,8 +348,14 @@ test_snapshot( void ) {
     if( other[0]==key[0] || ((fd_hash32( other, g_shmem->seed )^hash) & mask) ) continue;
     fd_accdb_readahead( accdb, other );
     FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+    uchar const * pair[] = { key, other };
+    ulong cold = fd_accdb_shmetrics( accdb )->loc_readaheads - reads;
+    fd_accdb_readahead_batch( accdb, 2UL, pair );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads+2UL*cold );
     check_acct( accdb, root, collision, ver[collision] );
     reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+    fd_accdb_readahead_batch( accdb, 2UL, pair );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
     collisions++;
   }
   FD_TEST( collisions==2UL );

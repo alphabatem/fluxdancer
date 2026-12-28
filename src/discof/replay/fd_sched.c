@@ -4610,16 +4610,19 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
   }
   if( FD_LIKELY( block_owns_lane_map( sched, block ) ) ) {
     fd_accdb_t * accdb = sched->bypass_alut_resolution ? NULL : alut_ctx->accdb;
+    uchar const * keys[ FD_TXN_ACCT_ADDR_MAX ];
+    ulong key_cnt = 0UL;
     for( ulong iter = fd_rdisp_neww_iter_init( neww ); !fd_rdisp_neww_iter_done( iter ); iter=fd_rdisp_neww_iter_next( neww, iter ) ) {
       fd_acct_addr_t const * acct = get_acct( txn, imms, alts, (ushort)iter );
       FD_TEST( acct );
-      if( accdb ) fd_accdb_readahead( accdb, acct->b );
+      keys[ key_cnt++ ] = acct->b;
       lthash_entry_new_write_observed( sched, block, acct, FD_SCHED_LTHASH_REF( block->txn_parsed_cnt, iter ) );
     }
     /* Overlap cold reads even when a shared writer serializes execution. */
     if( accdb ) {
-      for( ulong i=imm_cnt-txn->readonly_unsigned_cnt; i<imm_cnt; i++ ) fd_accdb_readahead( accdb, imms[i].b );
-      for( ulong i=txn->addr_table_adtl_writable_cnt; i<alt_cnt; i++ ) fd_accdb_readahead( accdb, alts[i].b );
+      for( ulong i=imm_cnt-txn->readonly_unsigned_cnt; i<imm_cnt; i++ ) keys[ key_cnt++ ] = imms[i].b;
+      for( ulong i=txn->addr_table_adtl_writable_cnt; i<alt_cnt; i++ ) keys[ key_cnt++ ] = alts[i].b;
+      fd_accdb_readahead_batch( accdb, key_cnt, keys );
     }
   }
 

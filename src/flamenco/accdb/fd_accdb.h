@@ -385,6 +385,10 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
 
+/* Same hints for up to FD_ACCDB_MAX_TX_ACCOUNT_LOCKS keys in one transaction. */
+void
+fd_accdb_readahead_batch( fd_accdb_t * accdb, ulong cnt, uchar const * const * pubkeys );
+
 /* Limit the hint to the record header and up to cap data bytes. */
 void
 fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap );

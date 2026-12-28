@@ -1766,13 +1766,10 @@ fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] ) {
   fd_accdb_readahead_prefix( accdb, pubkey, ULONG_MAX );
 }
 
-void
-fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap ) {
-  if( !loc_on( accdb ) ) return;
-  ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
+static inline void
+readahead_from_head( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap, uint a ) {
   /* Bound speculative work even on long chains. */
   ulong ra_sz = sizeof(fd_accdb_disk_meta_t)+FD_ACCDB_LOC_RA_DATA;
-  uint a = FD_VOLATILE_CONST( accdb->acc_map[ idx ] );
   for( ulong depth=0UL; a!=UINT_MAX; depth++ ) {
     if( FD_UNLIKELY( depth>=8UL || a>=accdb->shmem->acc_max ) ) return;
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ a ];
@@ -1787,6 +1784,13 @@ fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap
   }
   ulong limit = fd_ulong_sat_add( sizeof(fd_accdb_disk_meta_t), cap );
   loc_readahead_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), fd_ulong_min( ra_sz, limit ) );
+}
+
+void
+fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap ) {
+  if( !loc_on( accdb ) ) return;
+  ulong idx = fd_hash32( pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL);
+  readahead_from_head( accdb, pubkey, cap, FD_VOLATILE_CONST( accdb->acc_map[ idx ] ) );
 }
 
 static void
@@ -3194,6 +3198,16 @@ prefetch_chains( fd_accdb_t *          accdb,
     if( heads ) heads[ i ] = a;
     if( FD_LIKELY( a!=UINT_MAX ) ) __builtin_prefetch( &accdb->acc_pool[ a ], 0, 3 );
   }
+}
+
+void
+fd_accdb_readahead_batch( fd_accdb_t * accdb, ulong cnt, uchar const * const * pubkeys ) {
+  if( !loc_on( accdb ) ) return;
+  FD_TEST( cnt<=FD_ACCDB_MAX_TX_ACCOUNT_LOCKS );
+  uint idx[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
+  uint heads[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
+  prefetch_chains( accdb, cnt, pubkeys, idx, heads );
+  for( ulong i=0UL; i<cnt; i++ ) readahead_from_head( accdb, pubkeys[i], ULONG_MAX, heads[i] );
 }
 
 static void
