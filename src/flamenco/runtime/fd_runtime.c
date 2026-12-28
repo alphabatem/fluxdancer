@@ -1878,8 +1878,9 @@ fd_runtime_block_footer_end( fd_bank_t *                         bank,
 ulong
 fd_runtime_find_index_of_account( fd_txn_out_t const * txn_out,
                                   fd_pubkey_t const *  pubkey ) {
-  for( ulong i=0UL; i<txn_out->accounts.cnt; i++ ) {
-    if( FD_UNLIKELY( !memcmp( pubkey, &txn_out->accounts.keys[ txn_out->accounts.cnt-1UL-i ], sizeof(fd_pubkey_t) ) ) ) return txn_out->accounts.cnt-1UL-i;
+  for( ulong i=txn_out->accounts.cnt; i; i-- ) {
+    fd_pubkey_t const * key = &txn_out->accounts.keys[ i-1UL ];
+    if( key->ul[0]==pubkey->ul[0] && fd_pubkey_eq( key, pubkey ) ) return i-1UL;
   }
   return ULONG_MAX;
 }

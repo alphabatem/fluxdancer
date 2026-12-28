@@ -1613,12 +1613,21 @@ test_v1_account_lock_limit( fd_svm_mini_t * mini ) {
     FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==cases[c].err );
   }
 
-  /* Duplicates past the old limit are still caught */
+  /* Matching prefixes and bucket collisions still require a full key match. */
   TXN( txnp )->transaction_version = FD_TXN_V1;
   env->bank->f.features.increase_tx_v1_account_lock_limit_96 = 0UL;
   txn_out->accounts.cnt = (uchar)MAX_TX_ACCOUNT_LOCKS;
+  fd_pubkey_t key = txn_out->accounts.keys[ 0 ];
+  key.uc[31] = 1;
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &key )==ULONG_MAX );
+  txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-2UL ] = key;
+  FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_EXECUTE_SUCCESS );
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &txn_out->accounts.keys[ 0 ] )==0UL );
   txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-1UL ] = txn_out->accounts.keys[ 0 ];
   FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE );
+  txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-1UL ] = key;
+  FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE );
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &key )==MAX_TX_ACCOUNT_LOCKS-1UL );
 }
 
 int
