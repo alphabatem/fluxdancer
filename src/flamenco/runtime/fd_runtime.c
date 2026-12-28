@@ -1941,73 +1941,25 @@ fd_runtime_get_key_of_account_at_index( fd_txn_out_t *        txn_out,
   return FD_EXECUTOR_INSTR_SUCCESS;
 }
 
-/* https://github.com/anza-xyz/solana-sdk/blob/message%40v6.0.0/message/src/versions/v0/loaded.rs#L184 */
-int
-fd_txn_account_is_demotion( const int        idx,
-                            const fd_txn_t * txn_descriptor,
-                            const uint       bpf_upgradeable_in_txn ) {
-  uint is_program = 0U;
-  for( ulong j=0UL; j<txn_descriptor->instr_cnt; j++ ) {
-    if( txn_descriptor->instr[j].program_id == idx ) {
-      is_program = 1U;
-      break;
-    }
-  }
-
-  return (is_program && !bpf_upgradeable_in_txn);
-}
-
-uint
-fd_txn_account_has_bpf_loader_upgradeable( fd_pubkey_t const * account_keys,
-                                           ulong               accounts_cnt ) {
-  for( ulong j=0; j<accounts_cnt; j++ ) {
-    const fd_pubkey_t * acc = &account_keys[j];
-    if ( memcmp( acc->uc, fd_solana_bpf_loader_upgradeable_program_id.key, sizeof(fd_pubkey_t) ) == 0 ) {
-      return 1U;
-    }
-  }
-  return 0U;
-}
-
-static inline int
-fd_runtime_account_is_writable_idx_flat( const ushort        idx,
-                                         const fd_pubkey_t * addr_at_idx,
-                                         const fd_txn_t *    txn_descriptor,
-                                         const uint          bpf_upgradeable_in_txn ) {
-  /* https://github.com/anza-xyz/solana-sdk/blob/message%40v6.0.0/message/src/sanitized.rs#L35 */
-  if( !fd_txn_is_writable( txn_descriptor, idx ) ) {
-    return 0;
-  }
-
-  /* See comments in fd_system_ids.h.
-     https://github.com/anza-xyz/solana-sdk/blob/message%40v6.0.0/message/src/sanitized.rs#L36 */
-  if( fd_pubkey_is_active_reserved_key( addr_at_idx ) ||
-      fd_pubkey_is_pending_reserved_key( addr_at_idx ) ) {
-
-    return 0;
-  }
-
-  if( fd_txn_account_is_demotion( idx, txn_descriptor, bpf_upgradeable_in_txn ) ) {
-    return 0;
-  }
-
-  return 1;
-}
-
-
-/* This function aims to mimic the writable accounts check to populate the writable accounts cache, used
-   to determine if accounts are writable or not.
-
-   https://github.com/anza-xyz/solana-sdk/blob/message%40v6.0.0/message/src/sanitized.rs#L30-L39 */
+/* https://github.com/anza-xyz/solana-sdk/blob/message%40v6.0.0/message/src/sanitized.rs#L30-L39 */
 int
 fd_runtime_account_is_writable_idx( fd_txn_in_t const *  txn_in,
                                     fd_txn_out_t const * txn_out,
                                     ushort               idx ) {
-  uint bpf_upgradeable = fd_txn_account_has_bpf_loader_upgradeable( txn_out->accounts.keys, txn_out->accounts.cnt );
-  return fd_runtime_account_is_writable_idx_flat( idx,
-                                                   &txn_out->accounts.keys[idx],
-                                                   TXN( txn_in->txn ),
-                                                   bpf_upgradeable );
+  fd_txn_t const * txn = TXN( txn_in->txn );
+  if( !fd_txn_is_writable( txn, idx ) ) return 0;
+
+  fd_pubkey_t const * addr_at_idx = &txn_out->accounts.keys[ idx ];
+  if( fd_pubkey_is_active_reserved_key( addr_at_idx ) ||
+      fd_pubkey_is_pending_reserved_key( addr_at_idx ) ) return 0;
+
+  /* Only an invoked writable program needs the loader check. */
+  for( ulong j=0UL; j<txn->instr_cnt; j++ ) {
+    if( FD_UNLIKELY( txn->instr[j].program_id==idx ) )
+      return fd_runtime_find_index_of_account( txn_out, &fd_solana_bpf_loader_upgradeable_program_id )!=ULONG_MAX;
+  }
+
+  return 1;
 }
 
 /* Account pre-condition filtering functions */
@@ -2108,10 +2060,9 @@ fd_runtime_prepare_bundle_accounts( fd_runtime_t *      runtime,
       return err;
     }
 
-    uint bpf_upgradeable = fd_txn_account_has_bpf_loader_upgradeable( txn_out->accounts.keys, txn_out->accounts.cnt );
     for( ushort j=0; j<txn_out->accounts.cnt; j++ ) {
       fd_pubkey_t const * key = &txn_out->accounts.keys[ j ];
-      int writable = fd_runtime_account_is_writable_idx_flat( j, key, TXN( txn_in->txn ), bpf_upgradeable );
+      int writable = fd_runtime_account_is_writable_idx( txn_in, txn_out, j );
       int dup = 0;
       for( ulong k=0UL; k<acquire_cnt; k++ ) if( FD_UNLIKELY( !memcmp( acquire_pubkeys[ k ], key->uc, 32UL ) ) ) { acquire_writable[ k ] |= writable; dup = 1; break; }
       if( FD_UNLIKELY( dup ) ) continue;

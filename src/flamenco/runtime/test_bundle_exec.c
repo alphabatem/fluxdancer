@@ -1576,6 +1576,33 @@ test_inactive_stake_update( fd_svm_mini_t * mini ) {
 }
 
 static void
+test_program_demotion( void ) {
+  static fd_txn_p_t txnp[1];
+  fd_txn_in_t in = { .txn = txnp };
+  fd_txn_out_t * out = &env->txn_out[0];
+  fd_txn_t * txn = TXN( txnp );
+  txn->transaction_version  = FD_TXN_V0;
+  txn->signature_cnt        = 1;
+  txn->acct_addr_cnt        = 2;
+  txn->addr_table_adtl_cnt  = 1;
+  txn->instr_cnt            = 1;
+  txn->instr[0].program_id  = 1;
+  out->accounts.cnt = 3;
+  out->accounts.keys[0] = (fd_pubkey_t){ .ul = { 1UL } };
+  out->accounts.keys[1] = (fd_pubkey_t){ .ul = { 2UL } };
+  out->accounts.keys[2] = fd_solana_bpf_loader_upgradeable_program_id;
+  out->accounts.keys[2].uc[31] ^= 1;
+  FD_TEST(  fd_runtime_account_is_writable_idx( &in, out, 0 ) );
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  out->accounts.keys[2] = fd_solana_bpf_loader_upgradeable_program_id;
+  FD_TEST(  fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  txn->readonly_unsigned_cnt = 1;
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  txn->addr_table_adtl_writable_cnt = 1;
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 2 ) );
+}
+
+static void
 test_v1_account_lock_limit( fd_svm_mini_t * mini ) {
   setup_env( env, mini );
 
@@ -1641,6 +1668,7 @@ main( int     argc,
   test_cancel_bundle( mini );
   test_inactive_stake_update( mini );
   test_v1_account_lock_limit( mini );
+  test_program_demotion();
 
   FD_LOG_NOTICE(( "pass" ));
   fd_svm_test_halt( mini );
