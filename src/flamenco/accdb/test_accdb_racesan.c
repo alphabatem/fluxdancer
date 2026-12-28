@@ -1737,10 +1737,11 @@ test_compact_batch( void ) {
   for( int s=0; s<256; s++ ) drain_background( jc );
   ulong relocated = m->accounts_relocated-before_rel;
   ulong writes    = fd_accdb_metrics( jc )->copy_ops-before_ops;
-  /* each compacted partition is read once: the cut-off tail of a
-     window is reused, not read again */
+  /* Read every live body and skip most of all three dead bodies. */
   FD_TEST( m->compactions_completed>before_cmp );
-  FD_TEST( fd_accdb_metrics( jc )->bytes_read-before_rd==fd_accdb_dbg_compact_scanned-before_scn );
+  ulong bytes = fd_accdb_metrics( jc )->bytes_read-before_rd;
+  FD_TEST( bytes>=4UL*BATCH_REC_DATA );
+  FD_TEST( bytes+3UL*(BATCH_REC_DATA-(256UL<<10))<=fd_accdb_dbg_compact_scanned-before_scn );
   FD_LOG_NOTICE(( "  test_compact_batch: %lu records relocated by %lu pwritev2 calls in %lu compactions", relocated, writes, m->compactions_completed ));
   FD_TEST( writes<relocated ); /* batched: fewer writes than records */
 
