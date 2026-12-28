@@ -321,14 +321,14 @@ test_snapshot( void ) {
   fd_accdb_snapshot_load_end( accdb );
   FD_LOG_NOTICE(( "full load: acc_live %lu (R holds %lu)", g_shmem->acc_live, g_shmem->acc_max ));
   FD_TEST( !g_shmem->acc_live );   /* a full load writes L only */
-  uchar key[32]; key_of( 1UL, key );
+  uchar key[32]; key_of( 4UL, key );
   ulong reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead_prefix( accdb, key, 82UL );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
-  check_acct( accdb, root, 1UL, ver[1] );
+  check_acct( accdb, root, 4UL, ver[4] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   fd_accdb_readahead_prefix( accdb, key, 82UL );
@@ -338,17 +338,18 @@ test_snapshot( void ) {
   ulong mask = g_shmem->chain_cnt-1UL;
   ulong hash = fd_hash32( key, g_shmem->seed );
   uchar other[32];
-  ulong collision = 2UL;
-  for( ; collision<n; collision++ ) {
+  ulong collisions = 0UL;
+  for( ulong collision=2UL; collision<n && collisions<2UL; collision++ ) {
     if( !(collision%5UL) ) continue; /* Keep the incremental keys cold. */
     key_of( collision, other );
-    if( other[0]!=key[0] && !((fd_hash32( other, g_shmem->seed )^hash) & mask) ) break;
+    if( other[0]==key[0] || ((fd_hash32( other, g_shmem->seed )^hash) & mask) ) continue;
+    fd_accdb_readahead( accdb, other );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+    check_acct( accdb, root, collision, ver[collision] );
+    reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+    collisions++;
   }
-  FD_TEST( collision<n );
-  fd_accdb_readahead( accdb, other );
-  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
-  check_acct( accdb, root, collision, ver[collision] );
-  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  FD_TEST( collisions==2UL );
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
 
