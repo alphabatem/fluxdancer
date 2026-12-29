@@ -2912,6 +2912,7 @@ on_snapshot_message( fd_replay_tile_t *  ctx,
   ulong msg = fd_ssmsg_sig_message( sig );
   if( FD_LIKELY( msg==FD_SSMSG_DONE ) ) {
     long snapshot_done_nanos = fd_log_wallclock();
+    if( fd_diff_shadow_feed() ) fd_accdb_reuse_snapshot_hints( ctx->accdb );
 
     /* An end of message notification indicates the snapshot is loaded.
        Replay is able to start executing from this point onwards. */

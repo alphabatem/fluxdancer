@@ -366,6 +366,9 @@ test_snapshot( void ) {
      the new versions; their rooted versions stay in L). */
   fd_accdb_fork_id_t inc = fd_accdb_attach_child( accdb, root );
   fd_accdb_snapshot_load_begin( accdb );
+  ulong small = g_shmem->cache_class_max[0];
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( g_shmem->loc_hint_off && g_shmem->cache_class_max[0]==small );
   for( ulong i0=0UL; i0<n; i0+=40UL ) {
     ulong idx[ 8 ], slot[ 8 ], v[ 8 ], cnt=0UL;
     uchar res[ 8 ];
@@ -399,10 +402,17 @@ test_snapshot( void ) {
   FD_TEST( fd_accdb_metrics( accdb )->read_ops==reads+1UL );
   ulong hint0 = fd_accdb_shmetrics( accdb )->loc_root_hint_hit;
   fd_accdb_advance_root( accdb, inc );
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( g_shmem->loc_hint_off );
   bg( accdb );
   ulong hints = fd_accdb_shmetrics( accdb )->loc_root_hint_hit - hint0;
   FD_LOG_NOTICE(( "incremental root: %lu slots from the load's hint", hints ));
   FD_TEST( hints>0UL );   /* every incremental key was found in L at load: no root-time L search */
+
+  ulong extra = g_shmem->acc_max*2UL*sizeof(uint)/fd_accdb_cache_slot_sz[0];
+  fd_accdb_reuse_snapshot_hints( accdb );
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( !g_shmem->loc_hint_off && g_shmem->cache_class_max[0]==small+extra );
 
   key_of( 5UL, key );  /* incremental metadata in R, payload on disk */
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
@@ -446,6 +456,7 @@ test_snapshot( void ) {
   FD_LOG_NOTICE(( "snapshot: relocated %lu compactions %lu promoted %lu evicted %lu",
                   sm->accounts_relocated, sm->compactions_completed, m->loc_promoted, m->loc_evicted ));
   FD_TEST( sm->compactions_completed>0UL );
+  FD_TEST( g_shmem->cache_class_init[0].val==small+extra );
   free( ver );
   teardown( accdb, fd );
 }

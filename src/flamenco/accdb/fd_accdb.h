@@ -151,6 +151,11 @@ fd_accdb_snapshot_load_begin( fd_accdb_t * accdb );
 void
 fd_accdb_snapshot_load_end( fd_accdb_t * accdb );
 
+/* After the last snapshot load and before replay, donate incremental
+   lookup scratch to the small-account cache for this database's lifetime. */
+void
+fd_accdb_reuse_snapshot_hints( fd_accdb_t * accdb );
+
 /* fd_accdb_snapshot_recover_delta appends into the accdb delta set the
    accounts modified at fork_id.
 

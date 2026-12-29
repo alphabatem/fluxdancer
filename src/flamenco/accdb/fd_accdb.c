@@ -114,7 +114,6 @@ struct __attribute__((aligned(FD_ACCDB_ALIGN))) fd_accdb_private {
   /* Location table (fd_accdb_loc.h), disabled (bkt_cnt 0) unless the
      index is a cache (accdb_lowmem_2_plan.md) */
   fd_accdb_loc_t loc[1];
-  uint *         loc_hint;    /* 2 per acc_pool element: L slot index, old record size (location table mode) */
 
   /* Index cache eviction (the accdb tile): sweep position over
      acc_pool, and whether a pass is under way (high to low water). */
@@ -334,7 +333,6 @@ fd_accdb_new( void *              ljoin,
   void * _acc_map          = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),                  chain_cnt*sizeof(uint)                                  );
   void * _acc_pool_ele     = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_accmeta_t),    acc_max*sizeof(fd_accdb_accmeta_t)                      );
                              FD_SCRATCH_ALLOC_APPEND( l, FD_ACCDB_LOC_ALIGN,             fd_accdb_loc_footprint( shmem->loc_bkt_cnt )            );
-                             FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),                  shmem->loc_bkt_cnt ? acc_max*2UL*sizeof(uint) : 0UL         );
   void * _chunk_pool_ele   = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_chunk_t),      chunk_max*sizeof(fd_accdb_chunk_t)                      );
   void * _partition_pool   = FD_SCRATCH_ALLOC_APPEND( l, partition_pool_align(),         partition_pool_footprint( partition_cnt )               );
   void * _compaction_dlists[ FD_ACCDB_COMPACTION_LAYER_CNT ];
@@ -359,7 +357,6 @@ fd_accdb_new( void *              ljoin,
   accdb->acc_pool = accdb->acc_pool_join->ele;
   accdb->acc_map = _acc_map;
   fd_accdb_shmem_loc( shmem, accdb->loc );
-  accdb->loc_hint = shmem->loc_hint_off ? (uint *)( (uchar *)shmem + shmem->loc_hint_off ) : NULL;
   FD_TEST( chunk_pool_join( accdb->chunk_pool, shmem->chunk_pool, _chunk_pool_ele, chunk_max ) );
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) accdb->cache[ c ] = (uchar *)shmem + shmem->cache_region_off[ c ];
   accdb->partition_pool = partition_pool_join( _partition_pool );
@@ -455,6 +452,29 @@ publish_req( fd_accdb_t *   accdb,
   if( FD_UNLIKELY( accdb->sleep ) ) fd_sleep_ring( accdb->sleep, accdb->sleep_tile_id );
 }
 
+static inline uint *
+snapshot_hints( fd_accdb_shmem_t * shmem ) {
+  return shmem->loc_hint_off ? (uint *)( (uchar *)shmem + shmem->loc_hint_off ) : NULL;
+}
+
+void
+fd_accdb_reuse_snapshot_hints( fd_accdb_t * accdb ) {
+  fd_accdb_shmem_t * shmem = accdb->shmem;
+  uint * hints = snapshot_hints( shmem );
+  if( !hints || shmem->snapshot_loading || fd_accdb_requests_pending( accdb ) ) return;
+  /* Only grow untracked classes. Joins cache their reservation limits. */
+  if( shmem->cache_class_used[0].val!=ULONG_MAX ) return;
+  ulong cnt   = shmem->cache_class_max[0];
+  ulong sz    = fd_accdb_cache_slot_sz[0];
+  ulong extra = fd_ulong_min( shmem->acc_max*2UL*sizeof(uint)/sz, FD_ACCDB_CACHE_LINE_MAX-cnt );
+  if( !extra ) return;
+  FD_TEST( (void *)hints==(void *)cache_line( accdb, 0UL, cnt ) );
+  shmem->loc_hint_off = 0UL;
+  fd_memset( hints, 0, extra*sz );
+  FD_COMPILER_MFENCE(); /* Publish free lines to background pre-eviction. */
+  FD_VOLATILE( shmem->cache_class_max[0] ) = cnt+extra;
+}
+
 void
 fd_accdb_reset( fd_accdb_t * accdb ) {
   fd_accdb_shmem_t * shmem = accdb->shmem;
@@ -485,7 +505,7 @@ fd_accdb_reset( fd_accdb_t * accdb ) {
   /* Clear hash chains and the location table */
   fd_memset( accdb->acc_map, 0xFF, shmem->chain_cnt*sizeof(uint) );
   fd_memset( accdb->loc->bkt, 0, fd_accdb_loc_footprint( accdb->loc->bkt_cnt ) );
-  if( accdb->loc_hint ) fd_memset( accdb->loc_hint, 0xff, shmem->acc_max*2UL*sizeof(uint) );
+  if( shmem->loc_hint_off ) fd_memset( snapshot_hints( shmem ), 0xff, shmem->acc_max*2UL*sizeof(uint) );
   shmem->acc_live         = 0UL;
   shmem->deferred_acc_cnt = 0UL;
 
@@ -806,7 +826,6 @@ fd_accdb_join_readonly( void *             ljoin,
   void * _acc_map          = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),                  chain_cnt*sizeof(uint)                                  );
   void * _acc_pool_ele     = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_accmeta_t),    acc_max*sizeof(fd_accdb_accmeta_t)                      );
                              FD_SCRATCH_ALLOC_APPEND( l, FD_ACCDB_LOC_ALIGN,             fd_accdb_loc_footprint( shmem->loc_bkt_cnt )            );
-                             FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),                  shmem->loc_bkt_cnt ? acc_max*2UL*sizeof(uint) : 0UL         );
                              FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_chunk_t),      chunk_max*sizeof(fd_accdb_chunk_t)                      );
                              FD_SCRATCH_ALLOC_APPEND( l, partition_pool_align(),         partition_pool_footprint( partition_cnt )               );
   for( ulong k=0UL; k<FD_ACCDB_COMPACTION_LAYER_CNT; k++ ) {
@@ -825,7 +844,6 @@ fd_accdb_join_readonly( void *             ljoin,
   accdb->acc_pool = accdb->acc_pool_join->ele;
   accdb->acc_map  = _acc_map;
   fd_accdb_shmem_loc( shmem, accdb->loc );
-  accdb->loc_hint = shmem->loc_hint_off ? (uint *)( (uchar *)shmem + shmem->loc_hint_off ) : NULL;
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) accdb->cache[ c ] = (uchar *)shmem + shmem->cache_region_off[ c ];
 
   /* Writer-only structures: leave NULL so any accidental writer-path
@@ -1955,7 +1973,7 @@ line_reclaim( fd_accdb_t * accdb,
               uint *       out,
               int          pre ) {   /* the accdb tile: count as pre-evicted */
   fd_accdb_shmem_t *      shmem = accdb->shmem;
-  ulong                   max_c = shmem->cache_class_max[ c ];
+  ulong                   max_c = FD_VOLATILE_CONST( shmem->cache_class_max[ c ] );
   uint                    cidx [ RECLAIM_MAX ];
   fd_accdb_cache_line_t * line [ RECLAIM_MAX ];
   uchar                   flag [ RECLAIM_MAX ];
@@ -2483,9 +2501,10 @@ root_one_loc( fd_accdb_t *            accdb,
      which only rewrites the offset, so it is the key's slot as long as
      it is live and not dirty: no search, no header read.  Its record
      is the one we free. */
-  uint hint  = accdb->loc_hint ? accdb->loc_hint[ 2UL*new_acc_idx     ] : UINT_MAX;
-  uint hsize = accdb->loc_hint ? accdb->loc_hint[ 2UL*new_acc_idx+1UL ] : 0U;
-  if( accdb->loc_hint ) accdb->loc_hint[ 2UL*new_acc_idx ] = UINT_MAX;
+  uint * hints = snapshot_hints( accdb->shmem );
+  uint hint    = hints ? hints[ 2UL*new_acc_idx     ] : UINT_MAX;
+  uint hsize   = hints ? hints[ 2UL*new_acc_idx+1UL ] : 0U;
+  if( hints ) hints[ 2UL*new_acc_idx ] = UINT_MAX;
   if( FD_LIKELY( hint!=UINT_MAX && !old_m &&
                  (ulong)hint<fd_accdb_loc_slot_cnt( accdb->loc ) ) ) {
     ulong * s = fd_accdb_loc_slot_at( accdb->loc, hint );
@@ -4229,7 +4248,7 @@ background_preevict( fd_accdb_t * accdb,
   ulong scan_max = fd_ulong_max( 1UL, PREEVICT_SCAN_BUDGET/hz_len );
 
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) {
-    ulong max_c = shmem->cache_class_max[ c ];
+    ulong max_c = FD_VOLATILE_CONST( shmem->cache_class_max[ c ] );
 
     /* Tests: free everything */
     if( FD_UNLIKELY( force ) ) {
@@ -4816,9 +4835,10 @@ fd_accdb_snapshot_write_batch( fd_accdb_t *        accdb,
       accmeta->executable_size = FD_ACCDB_SIZE_PACK( (uint)data_lens[ i ], executables[ i ] );
       accmeta->offset_fork     = incremental ? fd_accdb_acc_pack_offset_fork( file_offsets[ i ], fork_id.val ) : file_offsets[ i ];
       accmeta->map.next        = head;
-      if( accdb->loc_hint ) {
-        accdb->loc_hint[ 2UL*acc_idx     ] = ( loc_found && !cross_existing ) ? loc_sidx : UINT_MAX;
-        accdb->loc_hint[ 2UL*acc_idx+1UL ] = loc_rsz;
+      uint * hints = snapshot_hints( accdb->shmem );
+      if( hints ) {
+        hints[ 2UL*acc_idx     ] = ( loc_found && !cross_existing ) ? loc_sidx : UINT_MAX;
+        hints[ 2UL*acc_idx+1UL ] = loc_rsz;
       }
       FD_COMPILER_MFENCE();   /* the accmeta before the head */
       if( FD_UNLIKELY( FD_ATOMIC_CAS( &accdb->acc_map[ hashes[ i ] ], head, acc_idx )!=head ) ) continue;   /* walk again */
@@ -4982,7 +5002,7 @@ fd_accdb_cache_class_occupancy( fd_accdb_t * accdb,
     /* Approximate, O(joins): lines ever taken, less the free hints in
        every join's ring and in our stash (FREE lines in other joins'
        stashes still count as used) */
-    ulong cap  = shmem->cache_class_max[ c ];
+    ulong cap  = FD_VOLATILE_CONST( shmem->cache_class_max[ c ] );
     ulong live = fd_ulong_min( FD_VOLATILE_CONST( shmem->cache_class_init[ c ].val ), cap );
     live = fd_ulong_sat_sub( live, accdb->stash_cnt[ c ] );
     for( ulong j=0UL; j<joiner_cnt; j++ ) {

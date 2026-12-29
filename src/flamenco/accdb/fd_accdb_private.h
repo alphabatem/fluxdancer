@@ -644,7 +644,7 @@ struct fd_accdb_shmem_private {
   ulong acc_max;        /* acc_pool capacity (R) */
   ulong loc_bkt_cnt;    /* location table buckets, 0 if L is off */
   ulong loc_off;        /* location table, from shmem base */
-  ulong loc_hint_off;   /* 2 uints per acc_pool element: L slot index found by an incremental load (UINT_MAX none) and that record's size; 0 if L is off */
+  ulong loc_hint_off;   /* Incremental L slot and record size per acc_pool element. Zero when absent or donated to class 0. */
   ulong chunk_max;
 
   /* Hard upper bound on concurrent joiners, set at construction.
