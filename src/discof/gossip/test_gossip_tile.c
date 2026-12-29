@@ -392,14 +392,15 @@ test_pull_limit( void ) {
     fd_gossip_rx( ctx.gossip, peer, (uchar *)&msg, sizeof(msg), now, &stem );
   }
   msg = (fd_gossip_message_t){ .tag = FD_GOSSIP_MESSAGE_PULL_REQUEST };
-  ulong limits[] = { 0UL, 1UL, 1UL, 2UL, 0UL };
+  ulong limits[] = { 0UL, 0UL, 0UL, 1UL, 1UL, 2UL, 0UL };
+  ulong expect[] = { 3UL, 1UL, 0UL, 1UL, 1UL, 2UL, 3UL };
   ulong const * sent = &fd_gossip_metrics( ctx.gossip )->message_tx[ FD_GOSSIP_MESSAGE_PULL_RESPONSE ];
-  for( ulong i=0UL; i<5UL; i++ ) {
+  for( ulong i=0UL; i<sizeof(limits)/sizeof(ulong); i++ ) {
     if( i ) fd_gossip_set_pull_response_limit( ctx.gossip, limits[i] );
     ulong before = *sent;
-    now += 100000000L;
+    if( !i || i>2UL ) now += 100000000L; /* Second request has just 116 bytes left. */
     fd_gossip_rx( ctx.gossip, peer, (uchar *)&msg, sizeof(msg), now, &stem );
-    FD_TEST( *sent-before==(limits[i] ? limits[i] : 3UL) );
+    FD_TEST( *sent-before==expect[i] );
   }
   free( mem );
 }
