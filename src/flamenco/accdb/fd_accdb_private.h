@@ -533,6 +533,20 @@ struct __attribute__((aligned(64))) fd_accdb_ring {
 
 typedef struct fd_accdb_ring fd_accdb_ring_t;
 
+/* Each hint names a stable location slot, never an account version. */
+#define FD_ACCDB_CLAIM_BUCKETS (12UL)
+
+struct fd_accdb_claim_calendar {
+  uchar program[32];
+  ulong epoch;
+  ulong cursor;
+  long  next;
+  ulong limit;
+  ulong count[ FD_ACCDB_CLAIM_BUCKETS ];
+  uint  idx[];
+};
+typedef struct fd_accdb_claim_calendar fd_accdb_claim_calendar_t;
+
 struct fd_accdb_shmem_private {
   fd_spinlock_t partition_lock __attribute__((aligned(64)));
   fd_spinlock_t grow_lock      __attribute__((aligned(64)));
@@ -644,6 +658,10 @@ struct fd_accdb_shmem_private {
   ulong acc_max;        /* acc_pool capacity (R) */
   ulong loc_bkt_cnt;    /* location table buckets, 0 if L is off */
   ulong loc_off;        /* location table, from shmem base */
+  ulong loc_hint_cnt;
+  ulong claim_off;
+  ulong claim_window;
+  long  claim_deadline;
   ulong loc_hint_off;   /* Incremental L slot and record size per acc_pool element. Zero when absent or donated to class 0. */
   ulong chunk_max;
 

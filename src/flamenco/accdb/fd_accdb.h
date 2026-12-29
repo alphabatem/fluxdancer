@@ -151,6 +151,19 @@ fd_accdb_snapshot_load_begin( fd_accdb_t * accdb );
 void
 fd_accdb_snapshot_load_end( fd_accdb_t * accdb );
 
+#define FD_ACCDB_CLAIM_SZ (104UL)
+
+/* Optional feed hints. Enable once before restore. Snapshot callers
+   supply a funded 104-byte record. Replay opens the window near expiry. */
+void
+fd_accdb_enable_claims( fd_accdb_shmem_t * shmem, uchar const program[32] );
+
+void
+fd_accdb_snapshot_claim( fd_accdb_t * accdb, uchar const * key, uchar const * owner, uchar const * data, ulong off );
+
+void
+fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, int warm );
+
 /* After the last snapshot load and before replay, donate incremental
    lookup scratch to the small-account cache for this database's lifetime. */
 void

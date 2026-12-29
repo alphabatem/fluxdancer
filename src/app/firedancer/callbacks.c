@@ -2,6 +2,7 @@
 
 #include "../../disco/topo/fd_topo.h"
 #include "../../disco/store/fd_store.h"
+#include "../../flamenco/accdb/fd_accdb.h"
 #include "../../flamenco/runtime/fd_bank.h"
 #include "../../flamenco/runtime/fd_txncache_shmem.h"
 #include "../../flamenco/progcache/fd_progcache.h"
@@ -197,6 +198,8 @@ static void
 accdb_new( fd_topo_t const *     topo,
            fd_topo_obj_t const * obj ) {
   FD_TEST( fd_accdb_shmem_new( fd_topo_obj_laddr( topo, obj->id ), VAL("max_accounts"), VAL("index_cache_max"), VAL("max_live_slots"), VAL("max_account_writes_per_slot"), VAL("partition_cnt"), VAL("partition_sz"), VAL("cache_footprint"), VAL("cache_min_reserved"), (int)VAL("bundle_enabled"), VAL("seed"), VAL("joiner_cnt"), VAL("max_incremental_accounts") ) );
+  uchar const * program = fd_pod_query_buf( topo->props, "claim_program", NULL );
+  if( program ) fd_accdb_enable_claims( fd_accdb_shmem_join( fd_topo_obj_laddr( topo, obj->id ) ), program );
 }
 
 fd_topo_obj_callbacks_t fd_obj_cb_accdb = {

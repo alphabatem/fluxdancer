@@ -452,6 +452,55 @@ publish_req( fd_accdb_t *   accdb,
   if( FD_UNLIKELY( accdb->sleep ) ) fd_sleep_ring( accdb->sleep, accdb->sleep_tile_id );
 }
 
+static inline fd_accdb_claim_calendar_t *
+claim_calendar( fd_accdb_shmem_t * shmem ) {
+  return (fd_accdb_claim_calendar_t *)( (uchar *)shmem + shmem->claim_off );
+}
+
+void
+fd_accdb_enable_claims( fd_accdb_shmem_t * shmem,
+                        uchar const program[32] ) {
+  if( !shmem->loc_hint_off || shmem->acc_max<1024UL || shmem->cache_class_used[0].val!=ULONG_MAX ) return;
+  ulong limit = fd_ulong_min( 1UL<<19, shmem->acc_max/32UL );
+  shmem->loc_hint_cnt = shmem->acc_max - (sizeof(fd_accdb_claim_calendar_t)+limit*FD_ACCDB_CLAIM_BUCKETS*sizeof(uint))/(2UL*sizeof(uint));
+  shmem->claim_off = shmem->loc_hint_off + shmem->loc_hint_cnt*2UL*sizeof(uint);
+  fd_accdb_claim_calendar_t * cal = claim_calendar( shmem );
+  fd_memset( cal, 0, offsetof(fd_accdb_claim_calendar_t,idx) );
+  cal->limit = limit;
+  fd_memcpy( cal->program, program, 32UL );
+}
+
+static inline ulong
+claim_expiry( fd_accdb_claim_calendar_t const * cal, uchar const * owner, uchar const * data ) {
+  /* ClaimStatus discriminator, is_claimed, two keys, slot, amount, expiry. */
+  if( FD_LOAD(ulong,data)!=0x60965ff79df9b716UL || data[8]!=1 || memcmp( owner, cal->program, 32UL ) ) return 0UL;
+  return FD_LOAD( ulong, data+89 );
+}
+
+static inline void
+claim_add( fd_accdb_t * accdb, ulong expiry, ulong * slot ) {
+  fd_accdb_claim_calendar_t * cal = claim_calendar( accdb->shmem );
+  ulong b = expiry % FD_ACCDB_CLAIM_BUCKETS;
+  ulong i = FD_ATOMIC_FETCH_AND_ADD( &cal->count[b], 1UL );
+  if( i<cal->limit ) cal->idx[b*cal->limit+i] = fd_accdb_loc_slot_idx( accdb->loc, slot );
+}
+
+void
+fd_accdb_snapshot_claim( fd_accdb_t * accdb, uchar const * key, uchar const * owner, uchar const * data, ulong off ) {
+  if( !accdb->shmem->claim_off ) return;
+  ulong expiry = claim_expiry( claim_calendar( accdb->shmem ), owner, data );
+  if( !expiry ) return;
+  ulong * slot = fd_accdb_loc_find_off( accdb->loc, fd_accdb_loc_key( accdb->loc, key ), off );
+  if( slot ) claim_add( accdb, expiry, slot );
+}
+
+void
+fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, int warm ) {
+  if( !accdb->shmem->claim_off || accdb->shmem->loc_hint_off ) return;
+  if( warm ) FD_VOLATILE( accdb->shmem->claim_deadline ) = fd_log_wallclock()+500000000L;
+  FD_VOLATILE( accdb->shmem->claim_window ) = (epoch<<1) | (ulong)!!warm;
+}
+
 static inline uint *
 snapshot_hints( fd_accdb_shmem_t * shmem ) {
   return shmem->loc_hint_off ? (uint *)( (uchar *)shmem + shmem->loc_hint_off ) : NULL;
@@ -466,7 +515,7 @@ fd_accdb_reuse_snapshot_hints( fd_accdb_t * accdb ) {
   if( shmem->cache_class_used[0].val!=ULONG_MAX ) return;
   ulong cnt   = shmem->cache_class_max[0];
   ulong sz    = fd_accdb_cache_slot_sz[0];
-  ulong extra = fd_ulong_min( shmem->acc_max*2UL*sizeof(uint)/sz, FD_ACCDB_CACHE_LINE_MAX-cnt );
+  ulong extra = fd_ulong_min( shmem->loc_hint_cnt*2UL*sizeof(uint)/sz, FD_ACCDB_CACHE_LINE_MAX-cnt );
   if( !extra ) return;
   FD_TEST( (void *)hints==(void *)cache_line( accdb, 0UL, cnt ) );
   shmem->loc_hint_off = 0UL;
@@ -505,7 +554,13 @@ fd_accdb_reset( fd_accdb_t * accdb ) {
   /* Clear hash chains and the location table */
   fd_memset( accdb->acc_map, 0xFF, shmem->chain_cnt*sizeof(uint) );
   fd_memset( accdb->loc->bkt, 0, fd_accdb_loc_footprint( accdb->loc->bkt_cnt ) );
-  if( shmem->loc_hint_off ) fd_memset( snapshot_hints( shmem ), 0xff, shmem->acc_max*2UL*sizeof(uint) );
+  if( shmem->loc_hint_off ) fd_memset( snapshot_hints( shmem ), 0xff, shmem->loc_hint_cnt*2UL*sizeof(uint) );
+  if( shmem->claim_off ) {
+    fd_accdb_claim_calendar_t * cal = claim_calendar( shmem );
+    fd_memset( cal->count, 0, sizeof(cal->count) );
+    cal->epoch = cal->cursor = shmem->claim_window = 0UL;
+    cal->next = 0L;
+  }
   shmem->acc_live         = 0UL;
   shmem->deferred_acc_cnt = 0UL;
 
@@ -1298,13 +1353,18 @@ line_grab( fd_accdb_cache_line_t * line ) {
   return 1;
 }
 
-/* line_publish makes a line we own SHARED, with one more CLOCK lap. */
+/* Preloads get extra CLOCK laps until a foreground allocation has swept the class. */
+
+static inline void
+line_publish_hot( fd_accdb_cache_line_t * line, uchar hot ) {
+  FD_VOLATILE( line->hot ) = hot;
+  FD_COMPILER_MFENCE();  /* its bytes and fields before the state */
+  FD_VOLATILE( line->state ) = FD_ACCDB_LINE_SHARED;
+}
 
 static inline void
 line_publish( fd_accdb_cache_line_t * line ) {
-  FD_VOLATILE( line->hot ) = 1;
-  FD_COMPILER_MFENCE();  /* its bytes and fields before the state */
-  FD_VOLATILE( line->state ) = FD_ACCDB_LINE_SHARED;
+  line_publish_hot( line, 1 );
 }
 
 /* hazard_list_has returns whether join j holds line cidx.  The AVX-512
@@ -1572,6 +1632,17 @@ loc_free_rec( fd_accdb_t * accdb,
   FD_ATOMIC_FETCH_AND_SUB( &accdb->shmem->shmetrics->accounts_total,  1UL );
 }
 
+static void
+claim_root( fd_accdb_t * accdb, ulong * slot, fd_accdb_accmeta_t const * m ) {
+  ulong d = FD_VOLATILE_CONST( m->data );
+  uint es = FD_ACCDB_DATA_ES( d );
+  if( FD_ACCDB_SIZE_DATA( es )!=FD_ACCDB_CLAIM_SZ || !FD_ACCDB_SIZE_CACHE_VALID( es ) ) return;
+  uchar owner[32], data[FD_ACCDB_CLAIM_SZ];
+  if( !fd_accdb_line_read_unheld( line_at( accdb, FD_ACCDB_DATA_CIDX( d ) ), &m->data, d, owner, data, FD_ACCDB_CLAIM_SZ ) ) return;
+  ulong expiry = claim_expiry( claim_calendar( accdb->shmem ), owner, data );
+  if( expiry ) claim_add( accdb, expiry, slot );
+}
+
 /* loc_set makes m, the key's new rooted version, its L entry: slot
    (from loc_lookup) or a new one.  A tombstone frees the entry. */
 
@@ -1603,6 +1674,7 @@ loc_set( fd_accdb_t *               accdb,
     if( FD_UNLIKELY( !slot ) ) FD_LOG_ERR(( "accounts database location table is full, increase [accounts.max_accounts], current value is %lu", accdb->shmem->max_accounts ));
     FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_used, 1UL );
   }
+  if( FD_UNLIKELY( accdb->shmem->claim_off ) ) claim_root( accdb, slot, m );
   if( !dirty ) fd_accdb_loc_set_pages( loc, slot, off, rec_sz( m->executable_size ) );
   else {
     /* Bind the line to the slot, then recheck: a writeback that swapped
@@ -1971,7 +2043,8 @@ line_reclaim( fd_accdb_t * accdb,
               ulong        visit,
               ulong        want,
               uint *       out,
-              int          pre ) {   /* the accdb tile: count as pre-evicted */
+              int          pre,  /* the accdb tile: count as pre-evicted */
+              int          urgent ) {
   fd_accdb_shmem_t *      shmem = accdb->shmem;
   ulong                   max_c = FD_VOLATILE_CONST( shmem->cache_class_max[ c ] );
   uint                    cidx [ RECLAIM_MAX ];
@@ -1999,7 +2072,8 @@ line_reclaim( fd_accdb_t * accdb,
       continue;
     }
     if( st!=FD_ACCDB_LINE_SHARED ) continue;
-    if( FD_VOLATILE_CONST( l->hot ) ) { FD_VOLATILE( l->hot ) = 0; continue; }  /* second chance */
+    uchar hot = FD_VOLATILE_CONST( l->hot );
+    if( hot && (hot==1 || !urgent) ) { FD_VOLATILE( l->hot ) = (uchar)(hot-1); continue; }
     if( FD_ATOMIC_CAS( &l->state, FD_ACCDB_LINE_SHARED, FD_ACCDB_LINE_EVICTING )!=FD_ACCDB_LINE_SHARED ) continue;
     fd_racesan_hook( "accdb_reclaim:post_claim" );
     cidx[ cnt ] = FD_ACCDB_ACC_CIDX_PACK( (uint)c, (uint)idx );
@@ -2090,11 +2164,8 @@ cache_free_ring( fd_accdb_t * accdb ) {
   fd_sleep_ring( accdb->sleep, accdb->sleep_tile_id );
 }
 
-/* line_alloc_try takes a line of class c from the stash, the ring, or a
-   CLOCK batch.  Returns INVAL if the batch found nothing. */
-
-static uint
-line_alloc_try( fd_accdb_t * accdb,
+static inline uint
+line_take_free( fd_accdb_t * accdb,
                 ulong        c ) {
   /* Our own frees, newest first */
   while( accdb->stash_cnt[ c ] ) {
@@ -2121,10 +2192,19 @@ line_alloc_try( fd_accdb_t * accdb,
     cache_free_ring( accdb );
   }
 
+  return FD_ACCDB_ACC_CIDX_INVAL;
+}
+
+static uint
+line_alloc_try( fd_accdb_t * accdb,
+                ulong        c,
+                int          urgent ) {
+  uint got = line_take_free( accdb, c );
+  if( FD_LIKELY( got!=FD_ACCDB_ACC_CIDX_INVAL ) ) return got;
   /* Our own CLOCK batch: keep one, stash the rest */
   uint  batch[ RECLAIM_MAX ];
   ulong want = fd_accdb_cache_slot_sz[ c ]<RECLAIM_LARGE_SZ ? RECLAIM_FG : 1UL;
-  ulong n    = line_reclaim( accdb, c, RECLAIM_MAX, want, batch, 0 );
+  ulong n    = line_reclaim( accdb, c, RECLAIM_MAX, want, batch, 0, urgent );
   if( FD_UNLIKELY( !n ) ) return FD_ACCDB_ACC_CIDX_INVAL;
   for( ulong k=1UL; k<n; k++ ) line_free( accdb, batch[ k ] );
   return batch[ 0 ];
@@ -2136,8 +2216,8 @@ line_alloc_try( fd_accdb_t * accdb,
 static uint
 line_alloc( fd_accdb_t * accdb,
             ulong        c ) {
-  for(;;) {
-    uint cidx = line_alloc_try( accdb, c );
+  for( ulong retry=0UL;; retry++ ) {
+    uint cidx = line_alloc_try( accdb, c, retry*RECLAIM_MAX>=FD_VOLATILE_CONST( accdb->shmem->cache_class_max[ c ] ) );
     if( FD_LIKELY( cidx!=FD_ACCDB_ACC_CIDX_INVAL ) ) return cidx;
     fd_racesan_hook( "accdb_alloc:retry" );
     FD_SPIN_PAUSE();
@@ -2501,7 +2581,7 @@ root_one_loc( fd_accdb_t *            accdb,
      which only rewrites the offset, so it is the key's slot as long as
      it is live and not dirty: no search, no header read.  Its record
      is the one we free. */
-  uint * hints = snapshot_hints( accdb->shmem );
+  uint * hints = new_acc_idx<accdb->shmem->loc_hint_cnt ? snapshot_hints( accdb->shmem ) : NULL;
   uint hint    = hints ? hints[ 2UL*new_acc_idx     ] : UINT_MAX;
   uint hsize   = hints ? hints[ 2UL*new_acc_idx+1UL ] : 0U;
   if( hints ) hints[ 2UL*new_acc_idx ] = UINT_MAX;
@@ -3638,16 +3718,18 @@ commit_dst( fd_accdb_t * accdb,
             ulong        c,
             uint         staging ) {
   if( c==FD_ACCDB_CACHE_CLASS_CNT-1UL ) return staging;
-  uint d = line_alloc_try( accdb, c );
+  uint d = line_alloc_try( accdb, c, 0 );
   if( FD_LIKELY( d!=FD_ACCDB_ACC_CIDX_INVAL ) ) return d;
 
   /* Retry until the shared hand has gone two more laps */
   ulong * hand = &accdb->shmem->clock_hand[ c ].val;
-  ulong   end  = FD_VOLATILE_CONST( *hand ) + 2UL*accdb->shmem->cache_class_max[ c ];
+  ulong   size = FD_VOLATILE_CONST( accdb->shmem->cache_class_max[ c ] );
+  ulong   lap  = FD_VOLATILE_CONST( *hand ) + size;
+  ulong   end  = lap + size;
   while( (long)( FD_VOLATILE_CONST( *hand )-end )<0L ) {
     fd_racesan_hook( "accdb_commit:dst_retry" );
     FD_SPIN_PAUSE();
-    d = line_alloc_try( accdb, c );
+    d = line_alloc_try( accdb, c, (long)( FD_VOLATILE_CONST( *hand )-lap )>=0L );
     if( FD_LIKELY( d!=FD_ACCDB_ACC_CIDX_INVAL ) ) return d;
   }
   return FD_ACCDB_ACC_CIDX_INVAL;
@@ -4204,6 +4286,74 @@ fd_accdb_prepare_data_len_sum( fd_accdb_t * accdb, fd_accdb_fork_id_t fork_id, u
   return data_len_sum( accdb, fork_id, cnt, pubkeys, 1 );
 }
 
+/* No blocking fallback. Leave missing or stale records to normal execution. */
+static int
+claim_warm( fd_accdb_t * accdb, fd_accdb_claim_calendar_t * cal, uint idx, int submit ) {
+  if( (ulong)idx>=fd_accdb_loc_slot_cnt( accdb->loc ) ) return 1;
+  ulong * slot = fd_accdb_loc_slot_at( accdb->loc, idx );
+  ulong w = FD_VOLATILE_CONST( *slot );
+  if( !w || fd_accdb_loc_slot_dirty( w ) || fd_accdb_loc_slot_busy( w ) ) return 1;
+  long off = (long)fd_accdb_loc_slot_off( w );
+  fd_accdb_disk_meta_t hdr;
+  uchar data[FD_ACCDB_CLAIM_SZ];
+  if( submit ) {
+    readahead( accdb->fd, off, sizeof(hdr)+FD_ACCDB_CLAIM_SZ );
+    return 1;
+  }
+
+  struct iovec iov[2] = { { &hdr, sizeof(hdr) }, { data, FD_ACCDB_CLAIM_SZ } };
+  long n = preadv2( accdb->fd, iov, 2, off, RWF_NOWAIT );
+  if( FD_UNLIKELY( n<0 && errno==EOPNOTSUPP ) ) cal->next = LONG_MAX;
+  if( n!=(long)(sizeof(hdr)+FD_ACCDB_CLAIM_SZ) ) return 1;
+  if( !hdr.lamports || hdr.size!=FD_ACCDB_CLAIM_SZ || claim_expiry( cal, hdr.owner, data )!=cal->epoch ) return 1;
+
+  uint cidx = line_take_free( accdb, 0UL );
+  if( cidx==FD_ACCDB_ACC_CIDX_INVAL ) return 0;
+  uint map_idx = (uint)( fd_hash32( hdr.pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL) );
+  uint a = loc_promote( accdb, slot, w, &hdr, map_idx );
+  ulong d = FD_ACCDB_DATA( (uint)fd_accdb_disk_snap_slot( hdr.generation ), hdr.size );
+  if( a>=LOC_ACQ_WAIT || FD_ATOMIC_CAS( &accdb->acc_pool[a].data, d, FD_ACCDB_DATA( cidx, hdr.size | FD_ACCDB_SIZE_CACHE_VALID_BIT ) )!=d ) {
+    line_free( accdb, cidx );
+    return 1;
+  }
+  fd_accdb_cache_line_t * line = line_at( accdb, cidx );
+  line->acc_idx = a;
+  fd_memcpy( line->owner, hdr.owner, 32UL );
+  fd_memcpy( line+1, data, FD_ACCDB_CLAIM_SZ );
+  line_seq_close( line );
+  line_publish_hot( line, 24 );
+  return 1;
+}
+
+static void
+background_claims( fd_accdb_t * accdb, ulong window ) {
+  fd_accdb_claim_calendar_t * cal = claim_calendar( accdb->shmem );
+  ulong epoch = window>>1;
+  if( epoch>cal->epoch ) {
+    cal->count[ (epoch-1UL)%FD_ACCDB_CLAIM_BUCKETS ] = 0UL;
+    cal->epoch = epoch;
+    cal->cursor = 0UL;
+  }
+  if( !(window&1UL) || epoch!=cal->epoch ) return;
+  long now = fd_log_wallclock();
+  if( now<cal->next || now>FD_VOLATILE_CONST( accdb->shmem->claim_deadline ) ) return;
+  ulong b = epoch%FD_ACCDB_CLAIM_BUCKETS;
+  ulong cnt = fd_ulong_min( cal->count[b], cal->limit );
+  uint const * idx = cal->idx + b*cal->limit;
+  if( !cnt || cal->cursor>=cnt+16UL || fd_accdb_requests_pending( accdb ) ) return;
+
+  /* Issue four reads per 3 ms, with four batches in flight. */
+  cal->next = now + 3000000L;
+  EPOCH_ENTER();
+  for( ulong k=0UL; k<4UL && cal->cursor<cnt+16UL; k++ ) {
+    ulong i = cal->cursor;
+    if( i>=16UL && !claim_warm( accdb, cal, idx[i-16UL], 0 ) ) break;
+    if( i<cnt ) claim_warm( accdb, cal, idx[i], 1 );
+    cal->cursor++;
+  }
+  EPOCH_EXIT();
+}
+
 #undef EPOCH_ENTER
 #undef EPOCH_EXIT
 
@@ -4255,7 +4405,7 @@ background_preevict( fd_accdb_t * accdb,
       for( ulong budget=8UL*max_c; budget; ) {
         uint  got[ RECLAIM_MAX ];
         ulong visit = fd_ulong_min( budget, 2UL*RECLAIM_MAX );
-        ulong n     = line_reclaim( accdb, c, visit, RECLAIM_MAX, got, 1 );
+        ulong n     = line_reclaim( accdb, c, visit, RECLAIM_MAX, got, 1, 1 );
         budget -= visit;
         for( ulong k=0UL; k<n; k++ ) line_free( accdb, got[ k ] );
       }
@@ -4277,11 +4427,11 @@ background_preevict( fd_accdb_t * accdb,
 
     /* Decide how many to free, capped by the rings' room */
     if( FD_LIKELY( free_c>=shmem->cache_free_low_water[ c ] && !hungry ) ) continue;
-    *charge_busy = 1;
     ulong want   = fd_ulong_sat_sub( shmem->cache_free_target[ c ], free_c ) + hungry*RECLAIM_MAX;
     ulong room   = 0UL;   /* a line freed past the rings' room would be invisible to the next count */
     for( ulong j=0UL; j<joiner_cnt; j++ ) room += active[ j ] ? FD_ACCDB_RING_N-have[ j ] : 0UL;
     want = fd_ulong_min( want, room );
+    *charge_busy |= !!want;
 
     /* Reclaim in batches, handing each line to the neediest ring */
     ulong budget    = PREEVICT_TICK_BUDGET;
@@ -4291,7 +4441,7 @@ background_preevict( fd_accdb_t * accdb,
     while( want && budget && scans-- ) {
       uint  got[ RECLAIM_MAX ];
       ulong visit = fd_ulong_min( budget, 2UL*RECLAIM_MAX );
-      ulong n     = line_reclaim( accdb, c, visit, fd_ulong_min( want, batch ), got, 1 );
+      ulong n     = line_reclaim( accdb, c, visit, fd_ulong_min( want, batch ), got, 1, 0 );
       budget -= visit;
       want   -= n;
       taken_any |= !!n;
@@ -4435,6 +4585,8 @@ background_evict( fd_accdb_t * accdb,
       }
       continue;
     }
+    if( FD_ACCDB_SIZE_CACHE_VALID( es ) && FD_ACCDB_ACC_CIDX_CLASS( FD_ACCDB_DATA_CIDX( d ) )==0U &&
+        shmem->claim_off && live*100UL<95UL*max && FD_VOLATILE_CONST( line_at( accdb, FD_ACCDB_DATA_CIDX( d ) )->hot )>1 ) continue;
     /* Linked?  (free pool entries are neither linked nor marked: find
        it in its chain) */
     uint map_idx = (uint)( fd_hash32( m->key.pubkey, shmem->seed )&(shmem->chain_cnt-1UL) );
@@ -4836,7 +4988,7 @@ fd_accdb_snapshot_write_batch( fd_accdb_t *        accdb,
       accmeta->offset_fork     = incremental ? fd_accdb_acc_pack_offset_fork( file_offsets[ i ], fork_id.val ) : file_offsets[ i ];
       accmeta->map.next        = head;
       uint * hints = snapshot_hints( accdb->shmem );
-      if( hints ) {
+      if( hints && acc_idx<accdb->shmem->loc_hint_cnt ) {
         hints[ 2UL*acc_idx     ] = ( loc_found && !cross_existing ) ? loc_sidx : UINT_MAX;
         hints[ 2UL*acc_idx+1UL ] = loc_rsz;
       }
@@ -4979,6 +5131,8 @@ fd_accdb_background( fd_accdb_t * accdb,
     if( FD_UNLIKELY( accdb->carry_sz && k!=accdb->carry_layer ) ) continue; /* would overwrite the carried tail */
     background_compact( accdb, k, charge_busy );
   }
+  ulong window = FD_VOLATILE_CONST( shmem->claim_window );
+  if( FD_UNLIKELY( window && !*charge_busy ) ) background_claims( accdb, window );
 }
 
 fd_accdb_shmem_metrics_t const *
@@ -5110,7 +5264,7 @@ fd_accdb_debug_evict_line( fd_accdb_t * accdb,
   ulong hand  = FD_VOLATILE_CONST( accdb->shmem->clock_hand[ size_class ].val );
   FD_VOLATILE( accdb->shmem->clock_hand[ size_class ].val ) = hand + ( line_idx+max_c-hand%max_c )%max_c;  /* aim the hand */
   uint got;
-  if( !line_reclaim( accdb, size_class, 1UL, 1UL, &got, 0 ) ) return 0;
+  if( !line_reclaim( accdb, size_class, 1UL, 1UL, &got, 0, 1 ) ) return 0;
   line_free( accdb, got );
   return 1;
 }

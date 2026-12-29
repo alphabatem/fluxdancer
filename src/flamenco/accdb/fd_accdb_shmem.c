@@ -394,6 +394,10 @@ fd_accdb_shmem_new( void * shmem,
   accdb->acc_max          = acc_max;
   accdb->loc_bkt_cnt      = loc_bkt;
   accdb->loc_off          = (ulong)_loc - (ulong)shmem;
+  accdb->loc_hint_cnt     = acc_max;
+  accdb->claim_off        = 0UL;
+  accdb->claim_window     = 0UL;
+  accdb->claim_deadline   = 0L;
   accdb->loc_hint_off     = loc_bkt ? (ulong)_loc_hint - (ulong)shmem : 0UL;
   accdb->chunk_max        = chunk_max;
   accdb->joiner_cnt_max   = joiner_cnt;

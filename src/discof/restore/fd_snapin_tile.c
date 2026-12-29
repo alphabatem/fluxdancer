@@ -1553,6 +1553,9 @@ writer_flush( fd_snapin_tile_t * ctx ) {
       uchar const *       owner    = pubkeys[ i ]+offsetof(fd_accdb_disk_meta_t, owner);
       uchar const *       data     = pubkeys[ i ]+sizeof(fd_accdb_disk_meta_t);
 
+      if( FD_UNLIKELY( lamports && data_lens[i]==FD_ACCDB_CLAIM_SZ ) )
+        fd_accdb_snapshot_claim( ctx->accdb, pubkeys[i], owner, data, file_offsets[i] );
+
       if( lamports && !memcmp( owner, fd_solana_stake_program_id.uc, 32UL ) ) {
         fd_stake_state_t const * stake_state = fd_stake_state_view( data, data_lens[ i ] );
         if( stake_state && stake_state->stake_type==FD_STAKE_STATE_STAKE ) {
