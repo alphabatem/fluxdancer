@@ -118,7 +118,7 @@ Disposable demo journals can drop records on overflow and count the drops.
   `tiles.bundle.tip_distribution_program_addr` enables experimental preloading
   of expiring ClaimStatus accounts. Keep bundles disabled. An empty address
   disables preloading. The worker tries up to four accounts every 3 ms while
-  caught up in the final 2,800 slots of an epoch. Hints use about 24 MiB of
+  caught up in the final 3,200 slots of an epoch. Hints use about 24 MiB of
   snapshot scratch with a 1 GiB index. If the filesystem lacks `RWF_NOWAIT`
   support, normal reads handle the accounts.
 - Experimental `layout.mode = "efficient"` lets idle workers sleep and

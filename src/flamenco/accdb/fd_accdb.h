@@ -152,6 +152,7 @@ void
 fd_accdb_snapshot_load_end( fd_accdb_t * accdb );
 
 #define FD_ACCDB_CLAIM_SZ (104UL)
+#define FD_ACCDB_CLAIM_LEAD_SLOTS (3200UL)
 
 /* Optional feed hints. Enable once before restore. Snapshot callers
    supply a funded 104-byte record. Replay opens the window near expiry. */

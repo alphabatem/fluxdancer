@@ -3496,7 +3496,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
       if( FD_ACCDB_SIZE_CACHE_VALID( es ) ) {
         if( h==FD_ACCDB_DATA_CIDX( d ) ) {   /* held: last round's entry, and the fence since */
           fd_accdb_cache_line_t * l = line_at( accdb, h );
-          if( FD_UNLIKELY( !FD_VOLATILE_CONST( l->hot ) ) ) FD_VOLATILE( l->hot ) = 1;  /* hint only if clear: hot lines stay read-shared */
+          if( FD_UNLIKELY( FD_VOLATILE_CONST( l->hot )!=1 ) ) FD_VOLATILE( l->hot ) = 1;  /* Restore normal eviction priority on first use. */
           fd_racesan_hook( "accdb_acquire:held" );
           continue;
         }
@@ -4321,7 +4321,7 @@ claim_warm( fd_accdb_t * accdb, fd_accdb_claim_calendar_t * cal, uint idx, int s
   fd_memcpy( line->owner, hdr.owner, 32UL );
   fd_memcpy( line+1, data, FD_ACCDB_CLAIM_SZ );
   line_seq_close( line );
-  line_publish_hot( line, 24 );
+  line_publish_hot( line, 32 );
   return 1;
 }
 

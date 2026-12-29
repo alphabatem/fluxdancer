@@ -315,6 +315,7 @@ test_claims( void ) {
   int wr=1;
   fd_accdb_acquire( db, child, 1UL, &key, &wr, a );
   FD_TEST( a->lamports==42UL && a->data_len==size && !memcmp( a->data, data, size ) );
+  FD_TEST( ((fd_accdb_cache_line_t const *)a->prior_data)[-1].hot==1 );
   FD_STORE( ulong, a->data+89, 43UL );
   a->commit=1;
   fd_accdb_release( db, 1UL, a );

@@ -1373,7 +1373,7 @@ publish_slot_completed( fd_replay_tile_t *        ctx,
   slot_info->slot_in_epoch         = slot_idx;
   slot_info->slots_per_epoch       = fd_epoch_slot_cnt( epoch_schedule, epoch );
   if( fd_diff_shadow_feed() )
-    fd_accdb_claim_window( ctx->accdb, epoch, slot_info->slots_per_epoch-slot_idx<=2800UL &&
+    fd_accdb_claim_window( ctx->accdb, epoch, slot_info->slots_per_epoch-slot_idx<=FD_ACCDB_CLAIM_LEAD_SLOTS &&
                           ctx->caught_up && ctx->catch_up_max_fec_slot<=slot+2UL );
   slot_info->block_height          = bank->f.block_height;
   slot_info->parent_slot           = bank->f.parent_slot;
