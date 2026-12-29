@@ -4354,19 +4354,20 @@ background_claims( fd_accdb_t * accdb, ulong window ) {
   ulong b = epoch%FD_ACCDB_CLAIM_BUCKETS;
   ulong cnt = fd_ulong_min( cal->count[b], cal->limit );
   uint const * idx = cal->idx + b*cal->limit;
-  if( !cnt || cal->cursor>=cnt+16UL || fd_accdb_requests_pending( accdb ) ) return;
+  ulong end = cnt + FD_ACCDB_CLAIM_AHEAD;
+  if( !cnt || cal->cursor>=end || fd_accdb_requests_pending( accdb ) ) return;
 
-  /* Issue four reads per 3 ms, with four batches in flight. */
+  /* Issue four reads per 3 ms and let the volume finish before NOWAIT. */
   cal->next = now + 3000000L;
   EPOCH_ENTER();
-  for( ulong k=0UL; k<4UL && cal->cursor<cnt+16UL; k++ ) {
+  for( ulong k=0UL; k<4UL && cal->cursor<end; k++ ) {
     ulong i = cal->cursor;
-    if( i>=16UL && !claim_warm( accdb, cal, idx[i-16UL], 0 ) ) break;
+    if( i>=FD_ACCDB_CLAIM_AHEAD && !claim_warm( accdb, cal, idx[i-FD_ACCDB_CLAIM_AHEAD], 0 ) ) break;
     if( i<cnt ) claim_warm( accdb, cal, idx[i], 1 );
     cal->cursor++;
   }
   EPOCH_EXIT();
-  if( cal->cursor==cnt+16UL ) cal->next = 0L;
+  if( cal->cursor==end ) cal->next = 0L;
 }
 
 #undef EPOCH_ENTER

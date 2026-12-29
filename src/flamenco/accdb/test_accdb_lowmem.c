@@ -303,11 +303,11 @@ test_claims( void ) {
   fd_accdb_claim_window( db, 42UL, 0 );
   FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
   fd_accdb_claim_window( db, 42UL, 1 );
-  for( ulong i=0UL; i<8UL && cal->next!=LONG_MAX; i++ ) {
+  for( ulong i=0UL; i<FD_ACCDB_CLAIM_AHEAD/4UL+4UL && cal->next!=LONG_MAX; i++ ) {
     cal->next=0L;
     bg( db );
   }
-  FD_TEST( cal->cursor==(cal->next==LONG_MAX ? 16UL : 17UL) );
+  FD_TEST( cal->cursor==FD_ACCDB_CLAIM_AHEAD+(ulong)(cal->next!=LONG_MAX) );
   FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
 
   fd_accdb_fork_id_t child = fd_accdb_attach_child( db, root );

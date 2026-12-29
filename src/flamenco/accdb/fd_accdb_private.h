@@ -535,6 +535,7 @@ typedef struct fd_accdb_ring fd_accdb_ring_t;
 
 /* Each hint names a stable location slot, never an account version. */
 #define FD_ACCDB_CLAIM_BUCKETS (12UL)
+#define FD_ACCDB_CLAIM_AHEAD   (64UL)
 
 struct fd_accdb_claim_calendar {
   uchar program[32];
