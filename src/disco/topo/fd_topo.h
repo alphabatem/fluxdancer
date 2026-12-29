@@ -306,6 +306,7 @@ struct fd_topo_tile {
       ushort expected_shred_version;
 
       ulong  max_entries;
+      ulong  max_pull_response_packets;
       ulong  max_purged;
       ulong  max_failed;
 

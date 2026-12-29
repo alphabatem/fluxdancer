@@ -383,6 +383,7 @@ struct fd_config {
 
     struct {
       ulong max_entries;
+      ulong max_pull_response_packets;
     } gossip;
 
     struct {

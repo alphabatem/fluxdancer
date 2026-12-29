@@ -12,7 +12,7 @@
    or knowingly skipped) before the constant is bumped.  String keys of
    the user's own file are separately forced through the classification
    lists below. */
-FD_STATIC_ASSERT( sizeof(fd_config_t)==24468744UL, update_fd_config_to_json_for_the_layout_change );
+FD_STATIC_ASSERT( sizeof(fd_config_t)==24468752UL, update_fd_config_to_json_for_the_layout_change );
 
 #define REDACTED "[redacted]"
 
@@ -573,6 +573,7 @@ fd_config_to_json( fd_config_t const * config,
     jw_obj_close( &w );
     jw_obj_open( &w, "gossip" );
       jw_ulong( &w, "max_entries", config->tiles.gossip.max_entries );
+      jw_ulong( &w, "max_pull_response_packets", config->tiles.gossip.max_pull_response_packets );
     jw_obj_close( &w );
     jw_obj_open( &w, "quic" );
       jw_ulong( &w, "regular_transaction_listen_port", config->tiles.quic.regular_transaction_listen_port );
