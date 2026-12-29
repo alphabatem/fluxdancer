@@ -4573,6 +4573,7 @@ background_evict( fd_accdb_t * accdb,
   uint  wb_acc [ RECLAIM_MAX ];
   ulong wb_cnt   = 0UL;
   for( ulong v=0UL; v<EVICT_VISIT_MAX && live-evicted>lo; v++ ) {
+    if( FD_UNLIKELY( !(v&255UL) && fd_accdb_requests_pending( accdb ) ) ) break;
     ulong idx = accdb->evict_hand;
     accdb->evict_hand = fd_ulong_if( idx+1UL>=max, 0UL, idx+1UL );
     fd_accdb_accmeta_t * m = &accdb->acc_pool[ idx ];
