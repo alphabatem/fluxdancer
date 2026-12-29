@@ -4303,7 +4303,10 @@ claim_warm( fd_accdb_t * accdb, fd_accdb_claim_calendar_t * cal, uint idx, int s
 
   struct iovec iov[2] = { { &hdr, sizeof(hdr) }, { data, FD_ACCDB_CLAIM_SZ } };
   long n = preadv2( accdb->fd, iov, 2, off, RWF_NOWAIT );
-  if( FD_UNLIKELY( n<0 && errno==EOPNOTSUPP ) ) cal->next = LONG_MAX;
+  if( FD_UNLIKELY( n<0 && errno==EOPNOTSUPP ) ) {
+    cal->next = LONG_MAX;
+    return 0;
+  }
   if( n!=(long)(sizeof(hdr)+FD_ACCDB_CLAIM_SZ) ) return 1;
   if( !hdr.lamports || hdr.size!=FD_ACCDB_CLAIM_SZ || claim_expiry( cal, hdr.owner, data )!=cal->epoch ) return 1;
 
@@ -4345,7 +4348,7 @@ background_claims( fd_accdb_t * accdb, ulong window ) {
     cal->cursor = 0UL;
     if( cal->next!=LONG_MAX ) cal->next = 0L;
   }
-  if( !(window&1UL) || epoch!=cal->epoch ) return;
+  if( !(window&1UL) || epoch!=cal->epoch || cal->next==LONG_MAX ) return;
   long now = fd_log_wallclock();
   if( now<cal->next || now>FD_VOLATILE_CONST( accdb->shmem->claim_deadline ) ) return;
   ulong b = epoch%FD_ACCDB_CLAIM_BUCKETS;
@@ -4363,7 +4366,7 @@ background_claims( fd_accdb_t * accdb, ulong window ) {
     cal->cursor++;
   }
   EPOCH_EXIT();
-  if( cal->cursor==cnt+16UL && cal->next!=LONG_MAX ) cal->next = 0L;
+  if( cal->cursor==cnt+16UL ) cal->next = 0L;
 }
 
 #undef EPOCH_ENTER
