@@ -265,7 +265,7 @@ snap_write( fd_accdb_t *       accdb,
 }
 
 static void
-test_claims( void ) {
+test_claims( int indexed ) {
   int fd;
   fd_accdb_t * db = setup( &fd, 60000UL, 16384UL );
   fd_accdb_disk_meta_t hdr = { .lamports=42UL, .size=FD_ACCDB_CLAIM_SZ, .generation=FD_ACCDB_DISK_GEN_SNAP(1UL) };
@@ -293,6 +293,7 @@ test_claims( void ) {
   FD_TEST( !g_shmem->claim_window );
   fd_accdb_snapshot_load_end( db );
   fd_accdb_reuse_snapshot_hints( db );
+  if( indexed ) FD_TEST( fd_accdb_prepare_data_len_sum( db, root, 1UL, &key )==size );
   fd_accdb_claim_window( db, 42UL, 0 );
   bg( db );
   FD_TEST( !cal->cursor && cal->count[42UL%FD_ACCDB_CLAIM_BUCKETS]==1UL );
@@ -313,7 +314,9 @@ test_claims( void ) {
   fd_accdb_fork_id_t child = fd_accdb_attach_child( db, root );
   fd_acc_t a[1];
   int wr=1;
+  ulong reads = fd_accdb_metrics( db )->read_ops;
   fd_accdb_acquire( db, child, 1UL, &key, &wr, a );
+  if( cal->next!=LONG_MAX ) FD_TEST( fd_accdb_metrics( db )->read_ops==reads );
   FD_TEST( a->lamports==42UL && a->data_len==size && !memcmp( a->data, data, size ) );
   FD_TEST( ((fd_accdb_cache_line_t const *)a->prior_data)[-1].hot==1 );
   FD_STORE( ulong, a->data+89, 43UL );
@@ -798,7 +801,8 @@ main( int     argc,
   fd_boot( &argc, &argv );
   test_churn();
   test_reward_compaction();
-  test_claims();
+  test_claims( 0 );
+  test_claims( 1 );
   test_snapshot();
   test_snapshot_race();
   test_incr_race( 1 );
