@@ -4325,6 +4325,16 @@ claim_warm( fd_accdb_t * accdb, fd_accdb_claim_calendar_t * cal, uint idx, int s
   return 1;
 }
 
+long
+fd_accdb_claim_wait_ns( fd_accdb_t * accdb ) {
+  if( FD_LIKELY( !(FD_VOLATILE_CONST( accdb->shmem->claim_window )&1UL) ) ) return LONG_MAX;
+  fd_accdb_claim_calendar_t * cal = claim_calendar( accdb->shmem );
+  long deadline = FD_VOLATILE_CONST( accdb->shmem->claim_deadline );
+  if( !cal->next || cal->next>deadline ) return LONG_MAX;
+  long now = fd_log_wallclock();
+  return now>deadline ? LONG_MAX : fd_long_max( cal->next-now, 0L );
+}
+
 static void
 background_claims( fd_accdb_t * accdb, ulong window ) {
   fd_accdb_claim_calendar_t * cal = claim_calendar( accdb->shmem );
@@ -4333,6 +4343,7 @@ background_claims( fd_accdb_t * accdb, ulong window ) {
     cal->count[ (epoch-1UL)%FD_ACCDB_CLAIM_BUCKETS ] = 0UL;
     cal->epoch = epoch;
     cal->cursor = 0UL;
+    if( cal->next!=LONG_MAX ) cal->next = 0L;
   }
   if( !(window&1UL) || epoch!=cal->epoch ) return;
   long now = fd_log_wallclock();
@@ -4352,6 +4363,7 @@ background_claims( fd_accdb_t * accdb, ulong window ) {
     cal->cursor++;
   }
   EPOCH_EXIT();
+  if( cal->cursor==cnt+16UL && cal->next!=LONG_MAX ) cal->next = 0L;
 }
 
 #undef EPOCH_ENTER

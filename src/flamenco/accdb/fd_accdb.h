@@ -164,6 +164,10 @@ fd_accdb_snapshot_claim( fd_accdb_t * accdb, uchar const * key, uchar const * ow
 void
 fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, int warm );
 
+/* LONG_MAX when no claim batch needs a timed wake. */
+long
+fd_accdb_claim_wait_ns( fd_accdb_t * accdb );
+
 /* After the last snapshot load and before replay, donate incremental
    lookup scratch to the small-account cache for this database's lifetime. */
 void

@@ -128,6 +128,13 @@ before_credit( fd_accdb_tile_ctx_t * ctx,
   if( FD_LIKELY( !*charge_busy ) ) fd_startup_gate_idle( ctx->startup_gate, stem->caught_up );
 }
 
+static inline long
+next_deadline( fd_accdb_tile_ctx_t * ctx ) {
+  long wait = fd_accdb_claim_wait_ns( ctx->accdb );
+  if( FD_LIKELY( wait==LONG_MAX ) ) return LONG_MAX;
+  return fd_tickcount() + (long)( (double)wait * fd_tempo_tick_per_ns( NULL ) );
+}
+
 static inline int
 prevent_park( fd_accdb_tile_ctx_t * ctx ) {
   return ctx->busy;
@@ -241,6 +248,7 @@ populate_allowed_fds( fd_topo_t const *      topo,
 
 #define STEM_CALLBACK_METRICS_WRITE metrics_write
 #define STEM_CALLBACK_PREVENT_PARK  prevent_park
+#define STEM_CALLBACK_NEXT_DEADLINE next_deadline
 #define STEM_CALLBACK_BEFORE_CREDIT before_credit
 
 #include "../../disco/stem/fd_stem.c"

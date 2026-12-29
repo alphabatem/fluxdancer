@@ -296,12 +296,19 @@ test_claims( void ) {
   fd_accdb_claim_window( db, 42UL, 0 );
   bg( db );
   FD_TEST( !cal->cursor && cal->count[42UL%FD_ACCDB_CLAIM_BUCKETS]==1UL );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
+  fd_accdb_claim_window( db, 42UL, 1 );
+  bg( db );
+  FD_TEST( cal->cursor==4UL && fd_accdb_claim_wait_ns( db )<=3000000L );
+  fd_accdb_claim_window( db, 42UL, 0 );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
   fd_accdb_claim_window( db, 42UL, 1 );
   for( ulong i=0UL; i<8UL; i++ ) {
     cal->next=0L;
     bg( db );
   }
   FD_TEST( cal->cursor==17UL );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
 
   fd_accdb_fork_id_t child = fd_accdb_attach_child( db, root );
   fd_acc_t a[1];
