@@ -4314,8 +4314,17 @@ claim_warm( fd_accdb_t * accdb, fd_accdb_claim_calendar_t * cal, uint idx, int s
   if( cidx==FD_ACCDB_ACC_CIDX_INVAL ) return 0;
   uint map_idx = (uint)( fd_hash32( hdr.pubkey, accdb->shmem->seed ) & (accdb->shmem->chain_cnt-1UL) );
   uint a = loc_promote( accdb, slot, w, &hdr, map_idx );
-  ulong d = FD_ACCDB_DATA( (uint)fd_accdb_disk_snap_slot( hdr.generation ), hdr.size );
-  if( a>=LOC_ACQ_WAIT || FD_ATOMIC_CAS( &accdb->acc_pool[a].data, d, FD_ACCDB_DATA( cidx, hdr.size | FD_ACCDB_SIZE_CACHE_VALID_BIT ) )!=d ) {
+  /* A header-only lookup or eviction can leave a rooted record without a line. */
+  if( a==UINT_MAX && FD_VOLATILE_CONST( *slot )==w ) {
+    ushort root = accdb->shmem->root_fork_id.val;
+    fd_accdb_fork_t const * fork = &accdb->fork_pool[ root ];
+    uint gen = fork->shmem->generation;
+    a = r_walk( accdb, fork, root, gen, hdr.pubkey, map_idx );
+    if( a!=UINT_MAX && (accdb->acc_pool[a].key.generation>=gen || fd_accdb_acc_offset( &accdb->acc_pool[a] )!=(ulong)off) ) a = UINT_MAX;
+  }
+  if( a>=LOC_ACQ_WAIT ) { line_free( accdb, cidx ); return 1; }
+  ulong d = FD_VOLATILE_CONST( accdb->acc_pool[a].data );
+  if( FD_ACCDB_DATA_ES( d )!=hdr.size || FD_ATOMIC_CAS( &accdb->acc_pool[a].data, d, FD_ACCDB_DATA( cidx, hdr.size | FD_ACCDB_SIZE_CACHE_VALID_BIT ) )!=d ) {
     line_free( accdb, cidx );
     return 1;
   }
