@@ -621,6 +621,8 @@ FD_STATIC_ASSERT( alignof(fd_sched_lthash_batch_t)==alignof(ulong), lthash_batch
 
 struct fd_sched {
   fd_acct_addr_t        aluts[ 256 ]; /* Resolve ALUT accounts into this buffer for more parallelism. */
+  uchar                 slot_hashes_buf[ FD_SYSVAR_SLOT_HASHES_BINCODE_SZ ];
+  ulong                 slot_hashes_sz;
   char                  print_buf[ FD_SCHED_MAX_PRINT_BUF_SZ ];
   ulong                 print_buf_sz;
   uchar                 fec_buf[ FD_SCHED_MAX_FEC_BUF_SZ ]; /* Parse buffer.  It holds the residual followed by the new FEC set. */
@@ -4346,6 +4348,7 @@ fd_sched_block_verify_ticks( fd_sched_t * sched,
    trailing bytes can span arbitrarily many FEC sets. */
 FD_WARN_UNUSED static int
 fd_sched_parse( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_ctx_t * alut_ctx ) {
+  sched->slot_hashes_sz = 0UL; /* One published root per FEC set. */
   while( 1 ) {
     while( block->txns_rem>0UL ) {
       int err = fd_sched_parse_txn( sched, block, alut_ctx );
@@ -4544,27 +4547,18 @@ fd_sched_parse_txn( fd_sched_t * sched, fd_sched_block_t * block, fd_sched_alut_
       /* test/fuzz: no accdb to query, so treat ALUT txns as serializing. */
       serializing = 1;
     } else {
-      /* Copy the slot hashes sysvar out and release the read BEFORE
-         resolving the ALTs.  fd_runtime_load_txn_address_lookup_tables
-         issues its own fd_accdb_read_one per lookup table, and the accdb
-         acquire state is a single non-nestable flag — holding this read
-         open across that call would trip the IDLE assertion in
-         fd_accdb_acquire.  The slot_hashes view aliases the record data,
-         so it must view the copy, not the released record. */
-      static uchar slot_hashes_buf[ FD_SYSVAR_SLOT_HASHES_BINCODE_SZ ];
-      ulong        slot_hashes_sz = 0UL;
-      int          have_slot_hashes = 0;
-      fd_acc_t ro = fd_accdb_read_one( alut_ctx->accdb, alut_ctx->fork_id, fd_sysvar_slot_hashes_id.uc );
-      if( FD_LIKELY( ro.lamports && ro.data_len<=sizeof(slot_hashes_buf) ) ) {
-        fd_memcpy( slot_hashes_buf, ro.data, ro.data_len );
-        slot_hashes_sz   = ro.data_len;
-        have_slot_hashes = 1;
+      /* Table resolution acquires its own accounts. Release the sysvar first. */
+      if( !sched->slot_hashes_sz ) {
+        fd_acc_t ro = fd_accdb_read_one( alut_ctx->accdb, alut_ctx->fork_id, fd_sysvar_slot_hashes_id.uc );
+        if( FD_LIKELY( ro.lamports && ro.data_len<=sizeof(sched->slot_hashes_buf) ) ) {
+          fd_memcpy( sched->slot_hashes_buf, ro.data, ro.data_len );
+          sched->slot_hashes_sz = ro.data_len;
+        }
+        fd_accdb_unread_one( alut_ctx->accdb, &ro );
       }
-      fd_accdb_unread_one( alut_ctx->accdb, &ro );
 
       fd_slot_hashes_t slot_hashes_view[1];
-      if( FD_LIKELY( have_slot_hashes &&
-                     fd_sysvar_slot_hashes_view( slot_hashes_view, slot_hashes_buf, slot_hashes_sz ) ) ) {
+      if( FD_LIKELY( fd_sysvar_slot_hashes_view( slot_hashes_view, sched->slot_hashes_buf, sched->slot_hashes_sz ) ) ) {
         /* Start cold table reads together before resolving them in order. */
         if( txn->addr_table_lookup_cnt>1U ) {
           fd_txn_acct_addr_lut_t const * luts = fd_txn_get_address_tables_const( txn );

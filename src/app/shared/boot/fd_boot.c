@@ -28,7 +28,12 @@ copy_config_from_fd( int        config_fd,
                      config_t * config ) {
   uchar * bytes = mmap( NULL, sizeof( config_t ), PROT_READ, MAP_PRIVATE, config_fd, 0 );
   if( FD_UNLIKELY( bytes == MAP_FAILED ) ) FD_LOG_ERR(( "mmap() failed (%i-%s)", errno, fd_io_strerror( errno ) ));
-  fd_memcpy( config, bytes, sizeof( config_t ) );
+  /* Avoid dirtying unused topology pages in each tile's BSS. */
+  for( ulong off=0UL; off<sizeof(config_t); off+=FD_SHMEM_NORMAL_PAGE_SZ ) {
+    uchar * dst = (uchar *)config + off;
+    ulong   sz  = fd_ulong_min( FD_SHMEM_NORMAL_PAGE_SZ, sizeof(config_t)-off );
+    if( !fd_memeq( dst, bytes+off, sz ) ) fd_memcpy( dst, bytes+off, sz );
+  }
   if( FD_UNLIKELY( munmap( bytes, sizeof( config_t ) ) ) ) FD_LOG_ERR(( "munmap() failed (%i-%s)", errno, fd_io_strerror( errno ) ));
   if( FD_UNLIKELY( close( config_fd ) ) ) FD_LOG_ERR(( "close() failed (%i-%s)", errno, fd_io_strerror( errno ) ));
 }
@@ -143,7 +148,6 @@ fd_main_init( int *                      pargc,
 
   int config_fd = fd_env_strip_cmdline_int( pargc, pargv, "--config-fd", NULL, -1 );
 
-  fd_memset( config, 0, sizeof( config_t ) );
   char * thread = "";
   if( FD_UNLIKELY( config_fd >= 0 ) ) {
     copy_config_from_fd( config_fd, config );

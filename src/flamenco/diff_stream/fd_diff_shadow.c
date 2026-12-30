@@ -12,7 +12,7 @@
 #define MAGIC_TXN 0x3357444853444646UL
 #define DATA_OFF 4096UL
 
-struct cursor { ulong head, tail, joined, pad; };
+struct cursor { ulong head, tail, joined, reserved_end; };
 struct journal {
   ulong magic, lanes, capacity, intra, sequence, fault, feed, demo, dropped;
   uchar pad[184];
@@ -74,6 +74,10 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
     fd_diff_capture = NULL;
     return;
   }
+  /* Read-only followers must see the reservation before any lane bytes change. */
+  ulong end = head+pad+aligned;
+  __atomic_store_n( &s->lane->reserved_end, end, __ATOMIC_RELAXED );
+  __atomic_thread_fence( __ATOMIC_RELEASE );
   if( pad ) { FD_STORE( uint, s->data+offset, 0U ); offset=0UL; }
   r->size = (uint)size;
   uchar * dst = s->data+offset;
@@ -114,7 +118,7 @@ append( struct shadow * s, struct record * r, struct fd_diff_write const * w ) {
     fd_diff_t frame = { r->slot, 1, &w->batch };
     FD_TEST( fd_diff_encode( &frame, dst, body )==body );
   }
-  __atomic_store_n( &s->lane->head, head+pad+aligned, __ATOMIC_RELEASE );
+  __atomic_store_n( &s->lane->head, end, __ATOMIC_RELEASE );
 }
 
 static void

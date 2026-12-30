@@ -4188,6 +4188,7 @@ process_rotor_fec( fd_replay_tile_t       * ctx,
     block_id_ele->slot           = fec->slot;
     block_id_ele->latest_fec_idx = fec->fec_set_idx;
     block_id_ele->fec_cnt        = 0U;
+    block_id_ele->max_fec_rx_ns  = 0L;
     block_id_ele->finalized      = 0;
     block_id_ele->block_info     = fec->is_known ? fd_block_id( fec->slot, fec->block_id.uc ) : (fd_block_id_t){ .slot = fec->slot };
 
@@ -4210,6 +4211,7 @@ process_rotor_fec( fd_replay_tile_t       * ctx,
     ctx->fec_chain[ bank->idx*FD_FEC_BLK_MAX + block_id_ele->fec_cnt ] = fec->mr;
   }
   block_id_ele->fec_cnt++;
+  block_id_ele->max_fec_rx_ns = fd_long_max( block_id_ele->max_fec_rx_ns, fec->fec_completed_ts_nanos );
 
   fd_reception_stats_t * stats = &ctx->reception_stats[ bank->idx ];
   stats->bank_seq      = bank->bank_seq;
@@ -4218,7 +4220,8 @@ process_rotor_fec( fd_replay_tile_t       * ctx,
 
   if( FD_UNLIKELY( fec->slot_complete ) ) {
     FD_BASE58_ENCODE_32_BYTES( fec->block_id.uc, block_id_b58 );
-    FD_LOG_INFO(( "slot %lu fec set idx %u slot_bid %s is complete, inserted to map. finalized: %d", fec->slot, fec->fec_set_idx, block_id_b58, fec->is_finalized ));
+    FD_LOG_INFO(( "slot %lu fec set idx %u slot_bid %s is complete, inserted to map. finalized: %d max_fec_rx_ns=%ld",
+                  fec->slot, fec->fec_set_idx, block_id_b58, fec->is_finalized, block_id_ele->max_fec_rx_ns ));
     block_id_ele->block_id_seen = 1;
     block_id_ele->dmr           = fec->block_id;
     block_id_ele->finalized     = !!fec->is_finalized;
