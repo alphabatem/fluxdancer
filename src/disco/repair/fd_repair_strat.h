@@ -138,14 +138,15 @@ fd_repair_strat_contact_info_removed( fd_repair_strat_t * self,
    flight, or NULL if none is available.  staked restricts it to staked
    peers.  The fastest bucket with an available peer wins; within it the
    cheaper of the next two peers after its cursor, in stake order.
-   Banned peers are skipped, and slot avoid unless no other peer is
+   Skip banned peers. Try prior, then avoid, only if no other peer is
    available (ULONG_MAX for none). */
 
 fd_repair_strat_peer_t *
 fd_repair_strat_pick( fd_repair_strat_t * self,
                       long                now,
                       int                 staked,
-                      ulong               avoid );
+                      ulong               avoid,
+                      ulong               prior );
 
 /* fd_repair_strat_pick_staked returns a staked peer at random among the
    top FD_REPAIR_STRAT_ESCAPE_TOP stake ranks, higher ranks likelier,

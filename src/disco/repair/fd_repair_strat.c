@@ -174,10 +174,11 @@ fd_repair_strat_peer_t *
 fd_repair_strat_pick( fd_repair_strat_t * self,
                       long                now,
                       int                 staked,
-                      ulong               avoid ) {
+                      ulong               avoid,
+                      ulong               prior ) {
   ulong end      = fd_ulong_if( staked,   self->staked_cnt, FD_REPAIR_STRAT_PEER_MAX );
   int   explore  = !( ++self->pick_cnt   % FD_REPAIR_STRAT_EXPLORE );
-  int   fallback = 0; /* avoid was available */
+  ulong fallback = ULONG_MAX;
   for( ulong i=0UL; i<FD_REPAIR_STRAT_BUCKET_CNT; i++ ) {
     ulong                         b     = fd_ulong_if( explore, (i+FD_REPAIR_STRAT_BUCKET_UNMEASURED)%FD_REPAIR_STRAT_BUCKET_CNT, i ); /* unmeasured first when exploring */
     fd_repair_strat_set_t const * set   = self->buckets[ b ];
@@ -201,8 +202,8 @@ fd_repair_strat_pick( fd_repair_strat_t * self,
       if( FD_UNLIKELY( wrap && idx>start ) ) break;
       if( FD_LIKELY( self->cur.peers[ idx ].ban_ts<=now ) ) {
         first = fd_ulong_if( first==ULONG_MAX, idx, first );
-        if( FD_LIKELY( idx!=avoid ) ) cand[ cand_cnt++ ] = idx;
-        else                          fallback = 1;
+        if( FD_LIKELY( idx!=avoid && idx!=prior ) ) cand[ cand_cnt++ ] = idx;
+        else if( fallback==ULONG_MAX || idx==prior ) fallback = idx;
       }
       idx = fd_repair_strat_set_const_iter_next( set, idx );
     }
@@ -216,10 +217,10 @@ fd_repair_strat_pick( fd_repair_strat_t * self,
     place( self, won );
     return &self->cur.peers[ won ];
   }
-  if( FD_UNLIKELY( fallback ) ) {
-    self->cur.peers[ avoid ].out_cnt++;
-    place( self, avoid );
-    return &self->cur.peers[ avoid ];
+  if( FD_UNLIKELY( fallback!=ULONG_MAX ) ) {
+    self->cur.peers[ fallback ].out_cnt++;
+    place( self, fallback );
+    return &self->cur.peers[ fallback ];
   }
   return NULL;
 }

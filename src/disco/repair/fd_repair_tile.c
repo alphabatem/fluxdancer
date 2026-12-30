@@ -41,7 +41,8 @@ struct timeout {
   uchar  attempt;
   ushort last_peer; /* 1+strat slot of the peer last asked, 0 if none */
   uint   rcvd;      /* the FEC set's data_rcvd at the last attempt, UINT_MAX once complete */
-  uint   stuck;     /* attempts in a row that brought no new shred */
+  ushort stuck;     /* consecutive attempts without progress, saturated at STUCK_MAX */
+  ushort prior_peer;
 };
 typedef struct timeout timeout_t;
 FD_STATIC_ASSERT( FD_REPAIR_STRAT_PEER_MAX<USHORT_MAX, last_peer );
@@ -1210,7 +1211,8 @@ after_credit( fd_repair_tile_t *  ctx,
     int  escaped = !!peer;
     ctx->metrics->req_stuck_escaped += (ulong)!!peer;
     if( FD_UNLIKELY( peer ) ) fd_histf_sample( ctx->metrics->escape_hedge, (ulong)fd_long_if( !!peer->srtt_ns, peer->srtt_ns+4L*peer->rttvar_ns, FD_REPAIR_STRAT_HEDGE_NS ) ); /* uncapped */
-    if( FD_LIKELY( !peer ) ) peer = fd_repair_strat_pick( ctx->strat, now, !blk->eager && req.attempt, (ulong)req.last_peer-1UL );
+    ulong prior = blk->eager && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX && stuck>=2U ? (ulong)req.prior_peer-1UL : ULONG_MAX;
+    if( FD_LIKELY( !peer ) ) peer = fd_repair_strat_pick( ctx->strat, now, !blk->eager && req.attempt, (ulong)req.last_peer-1UL, prior );
     if( FD_UNLIKELY( !peer ) ) {
       ctx->metrics->req_no_peer++;
       ctx->metrics->req_no_staked_peer += (ulong)( !blk->eager && req.attempt );
@@ -1219,7 +1221,7 @@ after_credit( fd_repair_tile_t *  ctx,
       break;
     }
     peer->ping_ts = now;
-    req.stuck     = stuck;
+    req.stuck     = (ushort)fd_uint_min( stuck, STUCK_MAX );
     req.rcvd      = rcvd;
 
     uint nonce = (uint)fd_chacha_rng_ulong( ctx->nonce_rng );
@@ -1297,7 +1299,8 @@ after_credit( fd_repair_tile_t *  ctx,
     long hedge  = fd_long_if( escape, 1L<<24, fd_long_min( fd_long_max( fd_repair_strat_hedge_ns( peer ), 1L<<24 ), FD_REPAIR_STRAT_HEDGE_NS ) );
     req.timeout = now+hedge; /* no backoff: a re-pick gets a new shred nonce, and a random escape pick does not slow the next one */
     req.attempt   = (uchar)fd_uint_min( req.attempt+1U, UCHAR_MAX );
-    req.last_peer = (ushort)( 1UL+(ulong)( peer-ctx->strat->cur.peers ) );
+    req.prior_peer = req.last_peer;
+    req.last_peer  = (ushort)( 1UL+(ulong)( peer-ctx->strat->cur.peers ) );
     fd_histf_sample( ctx->metrics->retry_delay, (ulong)( req.timeout-now ) );
     push_timeout( ctx, blk, &req );
     *charge_busy = 1;
@@ -1435,6 +1438,7 @@ after_frag( fd_repair_tile_t *  ctx,
       for( ulong i=0UL; i<timeout_prq_cnt( prqs[ c ] ); i++ ) {
         timeout_t * req = &prqs[ c ][ i ];
         req->last_peer = (ushort)( 1UL+fd_repair_strat_slot_remap( ctx->strat, (ulong)req->last_peer-1UL ) );
+        req->prior_peer = (ushort)( 1UL+fd_repair_strat_slot_remap( ctx->strat, (ulong)req->prior_peer-1UL ) );
       }
     }
     fd_repair_strat_peer_t const * self = fd_repair_strat_query( ctx->strat, &ctx->identity_key );
