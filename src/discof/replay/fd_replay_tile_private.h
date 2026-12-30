@@ -61,6 +61,7 @@ struct fd_block_id_ele {
   uint          finalized     : 1; /* set only on slot_complete (block_id_seen) and finalized block.
                                       Is not consensus critical and does not affect replay order.
                                       It is only used to detect hard forks. */
+  long          max_fec_rx_ns; /* Latest known network completion of an ingested FEC set. */
 };
 typedef struct fd_block_id_ele fd_block_id_ele_t;
 
