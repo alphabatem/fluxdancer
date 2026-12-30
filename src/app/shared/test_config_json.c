@@ -58,6 +58,7 @@ main( int     argc,
   static fd_config_t config[1];
   fd_config_load( 0, default_config, strlen( default_config ), NULL, NULL, 0UL, NULL, 0UL, NULL, config, 0 );
   FD_TEST( config->firedancer.runtime.transaction_cache_size_mib==480UL );
+  FD_TEST( !config->tiles.repair.early_window_repair );
   char expected_stake_delegations[ PATH_MAX ];
   FD_TEST( fd_cstr_printf_check( expected_stake_delegations,
                                  sizeof(expected_stake_delegations),
@@ -268,6 +269,12 @@ main( int     argc,
   FD_TEST( config->firedancer.runtime.transaction_cache_size_mib==3072UL );
   FD_TEST( fd_config_to_json( config, json, sizeof(json) ) );
   FD_TEST( strstr( json, "\"transaction_cache_size_mib\":3072" ) );
+
+  static char const repair_toml[] = "[tiles.repair]\n  early_window_repair = true\n";
+  fd_config_load( 0, default_config, strlen( default_config ), NULL, NULL, 0UL, repair_toml, strlen( repair_toml ), "repair.toml", config, 0 );
+  FD_TEST( config->tiles.repair.early_window_repair );
+  FD_TEST( fd_config_to_json( config, json, sizeof(json) ) );
+  FD_TEST( strstr( json, "\"early_window_repair\":true" ) );
 
   /* The effective config reports the clamped limit, while the user
      config preserves the originally requested value. */

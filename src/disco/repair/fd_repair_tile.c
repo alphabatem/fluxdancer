@@ -35,7 +35,8 @@
 struct timeout {
   long   timeout;   /* ns */
   ulong  slot;
-  ulong  blk;       /* blk_pool idx, checked against slot when due */
+  uint   blk;       /* blk_pool idx, checked against slot when due */
+  uint   defer_ns;  /* remaining time to the original deadline at an early check */
   uint   fec_idx;   /* FEC index, WINDOW_INDEX only */
   uchar  tag;       /* FD_REPAIR_SERDE_TAG_*, WINDOW_INDEX for any FEC set */
   uchar  attempt;
@@ -132,6 +133,8 @@ typedef struct sign sign_t;
 #define BAN_TTL   (10L*1000000000L) /* a peer whose response fails to verify is not picked for this long */
 #define STUCK_MAX (3U)              /* attempts with no new shred before a retry leaves the bucket order */
 #define NO_PEER   (10L*1000000L)    /* a req with no peer to pick waits this long */
+#define WINDOW_CHECK_NS (180L*1000000L)
+#define WINDOW_GRACE_NS ( 60L*1000000L)
 
 static fd_ed25519_sig_t const sig_null = {0};
 
@@ -204,6 +207,7 @@ struct fd_repair_tile {
 
   int               allow_private_address;
   int               report_repair_requests;
+  int               early_window_repair;
   fd_pubkey_t *     ping_deque;
   fd_ip4_udp_hdrs_t net_hdr[1];
   ushort            net_id;
@@ -313,6 +317,17 @@ push_timeout( fd_repair_tile_t * ctx,
   fd_repair_blk_treap_insert( ctx->repair, blk );
 }
 
+static inline int
+early_window_ready( fd_repair_tile_t const * ctx,
+                    fd_repair_blk_t const *  blk,
+                    fd_repair_fec_t const *  fec,
+                    long                     now ) {
+  if( !blk->eager || !fec || fec->fec_idx+1U>=blk->cmpl_fec_cnt || fec->data_rcvd==UINT_MAX ) return 0;
+  if( !fec->first_ts || now-fec->first_ts<WINDOW_CHECK_NS ) return 0;
+  fd_repair_fec_t const * last = fd_repair_fec_pool_ele_const( ctx->repair->fec_pool, blk->fecs[ blk->cmpl_fec_cnt-1U ] );
+  return last && last->fec_complete && last->cmpl_ts && now-last->cmpl_ts>=WINDOW_GRACE_NS;
+}
+
 /* poll_timeout polls for one or more requests that have timed out. */
 
 static fd_repair_blk_t *
@@ -339,6 +354,15 @@ poll_timeout( fd_repair_tile_t * ctx,
       if( FD_UNLIKELY( req.tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX             && fec && fec->fec_complete                          ) ) { ctx->metrics->req_cancelled++; continue; }
       if( FD_UNLIKELY( req.tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX             && !blk->eager && req.fec_idx>=blk->cmpl_fec_cnt ) ) { ctx->metrics->req_cancelled++; continue; } /* of a freed blk whose pool idx was reused */
       if( FD_UNLIKELY( req.tag==FD_REPAIR_SERDE_TAG_HIGHEST_WINDOW_INDEX     && blk->cmpl_fec_cnt                             ) ) { ctx->metrics->req_cancelled++; continue; }
+      if( FD_UNLIKELY( req.defer_ns ) ) {
+        long deadline = req.timeout + (long)req.defer_ns;
+        req.defer_ns = 0U;
+        if( now<deadline && !early_window_ready( ctx, blk, fec, now ) ) {
+          req.timeout = deadline;
+          push_timeout( ctx, blk, &req );
+          continue;
+        }
+      }
       fd_repair_blk_t const * parent = fd_repair_blk_pool_ele_const( ctx->repair->blk_pool, blk->parent );
       if( FD_UNLIKELY( req.tag==FD_REPAIR_SERDE_TAG_ORPHAN && ( blk->parent_slot<=ctx->repair->root || ( parent && parent->parent_slot!=ULONG_MAX ) ) ) ) { blk->orphan_req = 0; ctx->metrics->req_cancelled++; continue; } /* its ancestry showed up, died with the root, or a lower blk asks */
       long eager_delta = fd_repair_strat_eager_ns( ctx->strat, fd_multi_epoch_leaders_get_leader_for_slot( ctx->mleaders, blk->slot ) );
@@ -368,7 +392,7 @@ discover( fd_repair_tile_t * ctx,
 
   int       eager       = blk->eager;
   long      eager_delta = fd_repair_strat_eager_ns( ctx->strat, fd_multi_epoch_leaders_get_leader_for_slot( ctx->mleaders, blk->slot ) );
-  timeout_t req         = { .slot = blk->slot, .blk = fd_repair_blk_pool_idx( ctx->repair->blk_pool, blk ) };
+  timeout_t req         = { .slot = blk->slot, .blk = (uint)idx };
 
   if( FD_UNLIKELY( !eager && blk->parent_slot==ULONG_MAX && blk->meta_req ) ) return;
   if( FD_UNLIKELY( !eager && blk->parent_slot==ULONG_MAX ) ) {
@@ -399,12 +423,15 @@ discover( fd_repair_tile_t * ctx,
   timeout_t * prq          = meta->final_blk_idx==idx ? ctx->final_prq : meta->notar_blk_idx==idx ? ctx->notar_prq : ctx->eager_prq;
   uint        cmpl_fec_cnt = fd_uint_if( !!blk->cmpl_fec_cnt, blk->cmpl_fec_cnt, fd_uint_if( eager, blk->rcvd_fec_cnt, 0U ) );
   uint        fec_idx      = blk->wait_fec_cnt;
+  uint        defer_ns     = ctx->early_window_repair && eager && eager_delta>WINDOW_CHECK_NS ? (uint)(eager_delta-WINDOW_CHECK_NS) : 0U;
   for( ; fec_idx<cmpl_fec_cnt && timeout_prq_cnt( prq )<timeout_prq_max( prq ); fec_idx++ ) {
     fd_repair_fec_t const * fec = fd_repair_fec_pool_ele_const( ctx->repair->fec_pool, blk->fecs[ fec_idx ] );
     if( FD_LIKELY( fec && fec->fec_complete ) ) continue;
     req.tag     = FD_REPAIR_SERDE_TAG_WINDOW_INDEX;
     req.fec_idx = fec_idx;
     req.timeout = fd_long_if( eager, ( fec ? fec->first_ts : blk->eager_ts )+eager_delta, now ); /* a partial set waits from its first shred, a missing one from the last set turbine showed */
+    req.defer_ns = fec && fec->first_ts ? defer_ns : 0U;
+    req.timeout -= (long)req.defer_ns;
     push_timeout( ctx, blk, &req );
   }
   blk->wait_fec_cnt = fec_idx;
@@ -1629,6 +1656,7 @@ unprivileged_init( fd_topo_t const *      topo,
   fd_ip4_udp_hdr_init( ctx->net_hdr, 0UL, 0U, tile->repair.repair_client_listen_port );
   ctx->allow_private_address  = tile->repair.allow_private_address;
   ctx->report_repair_requests = tile->repair.report_repair_requests;
+  ctx->early_window_repair    = tile->repair.early_window_repair;
 
   ctx->rserve_out_idx = fd_topo_find_tile_out_link( topo, tile, "repair_rserve", 0UL );
   if( FD_LIKELY( ctx->rserve_out_idx!=ULONG_MAX ) ) {

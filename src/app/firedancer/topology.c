@@ -1772,6 +1772,7 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
     tile->repair.repair_client_listen_port = config->tiles.repair.repair_client_listen_port;
     tile->repair.allow_private_address = config->development.gossip.allow_private_address;
     tile->repair.report_repair_requests = config->development.event.report_repair_requests;
+    tile->repair.early_window_repair = config->tiles.repair.early_window_repair;
 
     for( ulong i=0; i<tile->in_cnt; i++ ) {
       if( !strcmp( config->topo.links[ tile->in_link_id[ i ] ].name, "sign_repair" ) ) {

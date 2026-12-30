@@ -645,6 +645,7 @@ fd_config_to_json( fd_config_t const * config,
     jw_obj_close( &w );
     jw_obj_open( &w, "repair" );
       jw_ulong( &w, "repair_client_listen_port", config->tiles.repair.repair_client_listen_port );
+      jw_bool ( &w, "early_window_repair",       config->tiles.repair.early_window_repair );
     jw_obj_close( &w );
     jw_obj_open( &w, "rserve" );
       jw_bool ( &w, "enabled",                   config->tiles.rserve.enabled );
