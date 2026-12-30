@@ -348,6 +348,11 @@ test_reward_compaction( void ) {
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+24L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+25L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t+200L, t+201L ) );
+  m->compactions_requested++;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t+3100L, t+3199L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t+3099L, t+3199L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t+3199L, t+3200L ) );
+  m->compactions_requested--;
   m->disk_current_bytes++;
   fd_accdb_note_reward_partition( accdb );
   FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L ) );

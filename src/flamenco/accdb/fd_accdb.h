@@ -782,12 +782,12 @@ void
 fd_accdb_background( fd_accdb_t * accdb,
                      int *        charge_busy );
 
-/* Defer paced compaction for two intervals while reward reads need the disk. */
+/* Protect reward reads for two intervals, or four with a deep queue. */
 void
 fd_accdb_note_reward_partition( fd_accdb_t * accdb );
 
-/* Minimum ticks between batches. Above two pending, use a quarter interval during protected rewards,
-   an eighth at three with a spare partition, otherwise none. */
+/* With three pending, use a quarter interval during rewards or an eighth with a spare.
+   Deeper queues use an eighth during rewards and otherwise bypass pacing. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );
