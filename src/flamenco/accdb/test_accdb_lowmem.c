@@ -348,10 +348,23 @@ test_reward_compaction( void ) {
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+24L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+25L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t+200L, t+201L ) );
+  m->compactions_requested++;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t+3100L, t+3199L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t+3099L, t+3199L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t+3199L, t+3200L ) );
+  m->compactions_requested--;
   m->disk_current_bytes++;
   fd_accdb_note_reward_partition( accdb );
   FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
+  g_shmem->partition_fallocated = g_shmem->partition_max+1UL;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t, t+99L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t, t+100L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, 0L, t+1L ) );
+  m->compactions_requested++;
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t, t+1L ) );
+  m->compactions_completed++;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t, t+1L ) );
   m->compactions_requested--;
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
   teardown( accdb, fd );
@@ -498,7 +511,7 @@ test_snapshot( void ) {
 
   /* Keep writing so compaction relocates L records: every record moves
      at least once as its partitions fill with garbage */
-  for( ulong s=0UL; s<96UL; s++ ) {
+  for( ulong s=0UL; s<128UL; s++ ) {
     fd_accdb_fork_id_t f = fd_accdb_attach_child( accdb, inc );
     for( ulong k=0UL; k<1500UL; k++ ) {
       ulong i = fd_ulong_hash( s*7919UL+k ) % n;
@@ -510,9 +523,10 @@ test_snapshot( void ) {
     for( ulong r=0UL; r<64UL; r++ ) bg( accdb );
     inc = f;
   }
-  /* Drain the backlog down to the two paced partitions. */
+  /* With a backed spare, three partitions remain paced. */
   fd_accdb_shmem_metrics_t const * sm = fd_accdb_shmetrics( accdb );
-  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+2UL );
+  FD_TEST( g_shmem->partition_max<g_shmem->partition_fallocated );
+  FD_TEST( sm->compactions_completed && sm->compactions_requested==sm->compactions_completed+3UL );
   fd_accdb_set_compaction_interval( accdb, 0L );
   bg( accdb );
   FD_TEST( sm->compactions_completed==sm->compactions_requested );

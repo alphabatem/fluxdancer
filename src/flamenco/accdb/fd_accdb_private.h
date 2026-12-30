@@ -808,9 +808,15 @@ static inline int
 fd_accdb_compaction_paced( fd_accdb_shmem_t const * shmem, long interval, long last, long now ) {
   fd_accdb_shmem_metrics_t const * m = shmem->shmetrics;
   long reward = FD_VOLATILE_CONST( shmem->reward_ticks );
+  ulong pending = FD_VOLATILE_CONST( m->compactions_requested ) - m->compactions_completed;
+  if( pending>3UL )
+    return reward && last && now-last<interval/8L && (ulong)(now-reward)<4UL*(ulong)interval;
   int paying = reward && (ulong)(now-reward)<2UL*(ulong)interval;
-  if( FD_VOLATILE_CONST( m->compactions_requested )>m->compactions_completed+2UL )
-    return paying && last && now-last<interval/4L;
+  if( pending==3UL ) {
+    if( paying ) return last && now-last<interval/4L;
+    return last && now-last<interval/8L &&
+           FD_VOLATILE_CONST( shmem->partition_max )<FD_VOLATILE_CONST( shmem->partition_fallocated );
+  }
   return paying || (last && now-last<interval);
 }
 
