@@ -20,6 +20,7 @@
 #define FD_REPAIR_STRAT_EXPLORE      (16UL) /* every 16th pick tries an unmeasured peer first */
 #define FD_REPAIR_STRAT_ESCAPE_TOP   (100UL) /* an escape pick draws only from the top stake ranks, small stakers are often far or offline */
 #define FD_REPAIR_STRAT_EXPIRED_MAX  (32U)  /* requests in a row a peer leaves unanswered before it is banned */
+#define FD_REPAIR_STRAT_STALE_MAX    (4U)   /* consecutive expiries before an old RTT loses priority */
 #define FD_REPAIR_STRAT_BYID_MAX     (4U)   /* by-id requests in a row, other replies aside */
 #define FD_REPAIR_STRAT_HEDGE_NS     (100L*1000000L) /* hedge time of an unmeasured peer, and the longest any request waits for a retry */
 #define FD_REPAIR_STRAT_EAGER_MIN_NS (20L*1000000L)

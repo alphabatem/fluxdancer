@@ -41,6 +41,16 @@ test_order( void ) {
   FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &u ) );
   fd_repair_strat_request_done( strat, &u, 10L*1000000L, 0 );
 
+  /* An expired RTT returns to exploration without banning the peer. */
+  fd_repair_strat_peer_t * fast = fd_repair_strat_query( strat, &u );
+  for( uint i=1U; i<FD_REPAIR_STRAT_STALE_MAX; i++ ) FD_TEST( !fd_repair_strat_request_expired( strat, &u, 100L, 0 ) );
+  FD_TEST( fast->bucket==FD_REPAIR_STRAT_BUCKET_25MS );
+  FD_TEST( !fd_repair_strat_request_expired( strat, &u, 100L, 0 ) );
+  FD_TEST( fast->bucket==FD_REPAIR_STRAT_BUCKET_UNMEASURED && !fast->ban_ts );
+  FD_TEST( fd_repair_strat_hedge_ns( fast )==FD_REPAIR_STRAT_HEDGE_NS );
+  fd_repair_strat_request_done( strat, &u, 10L*1000000L, 0 );
+  FD_TEST( fast->bucket==FD_REPAIR_STRAT_BUCKET_25MS && !fast->expired_cnt );
+
   /* One slow reply demotes it, its jitter counting against it as in
      its hedge, repeated ones more.  Fast replies bring it back. */
 

@@ -289,6 +289,7 @@ fd_repair_strat_request_expired( fd_repair_strat_t * self,
   peer->byid_expired_cnt += (uint)!!byid;
   int byid_ban = peer->byid_expired_cnt>=FD_REPAIR_STRAT_BYID_MAX;
   int ban      = fd_int_if( byid_ban, 1, -(++peer->expired_cnt>=FD_REPAIR_STRAT_EXPIRED_MAX) );
+  if( peer->expired_cnt==FD_REPAIR_STRAT_STALE_MAX ) peer->srtt_ns = peer->rttvar_ns = 0L;
   if( FD_UNLIKELY( ban ) ) {
     peer->ban_ts           = fd_long_max( peer->ban_ts, ban_ts );
     peer->expired_cnt      = 0U;
