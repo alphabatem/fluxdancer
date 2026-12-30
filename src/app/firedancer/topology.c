@@ -1663,6 +1663,7 @@ fd_topo_configure_tile( fd_topo_tile_t * tile,
     fd_cstr_ncpy( tile->gossip.identity_key_path, identity_key_path, sizeof(tile->gossip.identity_key_path) );
     tile->gossip.expected_shred_version = config->consensus.expected_shred_version;
     tile->gossip.max_entries            = config->tiles.gossip.max_entries;
+    tile->gossip.max_pull_response_packets = config->tiles.gossip.max_pull_response_packets;
     tile->gossip.boot_timestamp_nanos   = config->boot_timestamp_nanos;
 
     tile->gossip.wait_for_supermajority_at_slot      = config->firedancer.consensus.wait_for_supermajority_at_slot;

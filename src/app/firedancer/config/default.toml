@@ -1603,6 +1603,10 @@ telemetry = true
         # evicted.
         max_entries = 524_288
 
+        # Maximum response packets per incoming gossip pull request.
+        # Zero keeps only the existing shared bandwidth and scan limits.
+        max_pull_response_packets = 0
+
     # QUIC tiles are responsible for serving network traffic, including
     # parsing and responding to packets and managing connection timeouts
     # and state machines.  These tiles implement the QUIC protocol,

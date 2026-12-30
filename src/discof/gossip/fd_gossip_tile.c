@@ -789,6 +789,7 @@ unprivileged_init( fd_topo_t const *      topo,
                                                ctx->update_out,
                                                ctx->net_out ) );
   FD_TEST( ctx->gossip );
+  fd_gossip_set_pull_response_limit( ctx->gossip, tile->gossip.max_pull_response_packets );
 
   FD_MGAUGE_SET( GOSSIP, CRDS_CAPACITY,        tile->gossip.max_entries     );
   FD_MGAUGE_SET( GOSSIP, CRDS_PEER_CAPACITY,   FD_CONTACT_INFO_TABLE_SIZE   );

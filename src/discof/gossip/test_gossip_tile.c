@@ -22,7 +22,7 @@ test_sign_fn( void *        sign_ctx  FD_PARAM_UNUSED,
    The caller frees the returned memory. */
 
 static void *
-join_gossip( void ) {
+join_gossip( fd_gossip_send_fn send_fn ) {
   ulong  max_values = 256UL;
   void * mem        = aligned_alloc( fd_gossip_align(), fd_gossip_footprint( max_values, 1UL ) );
   FD_TEST( mem );
@@ -31,7 +31,7 @@ join_gossip( void ) {
   fd_ip4_port_t entrypoint[1]   = {0};
   ctx.gossip = fd_gossip_join( fd_gossip_new( mem, fd_rng_join( fd_rng_new( ctx.rng, 0U, 0UL ) ), ping_seed, max_values, 1UL, entrypoint,
                                               ctx.identity_key->uc, ctx.my_contact_info, fd_clock_tile_now( ctx.clock ),
-                                              gossip_send_fn,                &ctx,
+                                              send_fn,                       &ctx,
                                               test_sign_fn,                  NULL,
                                               gossip_ping_tracker_change_fn, &ctx,
                                               gossip_activity_update_fn,     &ctx,
@@ -169,7 +169,7 @@ test_wfs_stake_list( void ) {
   manifest_mem = aligned_alloc( FD_CHUNK_ALIGN, fd_ulong_align_up( sizeof(fd_snapshot_manifest_t), FD_CHUNK_ALIGN ) );
   FD_TEST( manifest_mem );
 
-  void * mem = join_gossip();
+  void * mem = join_gossip( gossip_send_fn );
 
   ctx.in[ 2 ] = (fd_gossip_in_ctx_t){ .kind = IN_KIND_EPOCH, .mem = (fd_wksp_t *)epoch_mem, .mtu = FD_EPOCH_OUT_MTU };
   ctx.my_contact_info->shred_version = 1234;
@@ -309,7 +309,7 @@ test_snapshot_hashes( void ) {
   static ulong metrics[ FD_METRICS_TOTAL_SZ/sizeof(ulong) ];
   fd_metrics_tl = metrics;
 
-  void * mem = join_gossip();
+  void * mem = join_gossip( gossip_send_fn );
   ctx.in[ 3 ] = (fd_gossip_in_ctx_t){ .kind = IN_KIND_SNAPMK, .mem = (fd_wksp_t *)snapmk_mem, .mtu = sizeof(fd_snapmk_msg_t) };
   sign_cnt = 0UL;
 
@@ -368,6 +368,43 @@ test_snapshot_hashes( void ) {
   free( mem );
 }
 
+static void
+test_send( void * arg, fd_stem_context_t * stem, uchar const * data, ulong sz, fd_ip4_port_t const * peer, ulong now ) {
+  (void)arg; (void)stem; (void)peer; (void)now;
+  FD_TEST( FD_LOAD( uint, data )==FD_GOSSIP_MESSAGE_PULL_RESPONSE && sz==644UL );
+}
+
+static void
+test_pull_limit( void ) {
+  void * mem = join_gossip( test_send );
+  fd_stem_context_t stem = {0};
+  fd_ip4_port_t peer = {0};
+  fd_gossip_message_t msg = { .tag = FD_GOSSIP_MESSAGE_PULL_RESPONSE };
+  msg.pull_response->values_len = 1UL;
+  fd_gossip_value_t * v = msg.pull_response->values;
+  v->tag = FD_GOSSIP_VALUE_EPOCH_SLOTS;
+  v->length = 600U; /* Two values cannot fit in one packet. */
+  uchar * payload = (uchar *)&msg + fd_gossip_message_used_sz( &msg ) + FD_GOSSIP_MESSAGE_MAX_CRDS;
+  FD_STORE( uint, payload+64UL, v->tag );
+  long now = fd_clock_tile_now( ctx.clock );
+  for( uchar i=1; i<=3; i++ ) {
+    v->origin[0] = payload[0] = i;
+    fd_gossip_rx( ctx.gossip, peer, (uchar *)&msg, sizeof(msg), now, &stem );
+  }
+  msg = (fd_gossip_message_t){ .tag = FD_GOSSIP_MESSAGE_PULL_REQUEST };
+  ulong limits[] = { 0UL, 0UL, 0UL, 1UL, 1UL, 2UL, 0UL };
+  ulong expect[] = { 3UL, 1UL, 0UL, 1UL, 1UL, 2UL, 3UL };
+  ulong const * sent = &fd_gossip_metrics( ctx.gossip )->message_tx[ FD_GOSSIP_MESSAGE_PULL_RESPONSE ];
+  for( ulong i=0UL; i<sizeof(limits)/sizeof(ulong); i++ ) {
+    if( i ) fd_gossip_set_pull_response_limit( ctx.gossip, limits[i] );
+    ulong before = *sent;
+    if( !i || i>2UL ) now += 100000000L; /* Second request has just 116 bytes left. */
+    fd_gossip_rx( ctx.gossip, peer, (uchar *)&msg, sizeof(msg), now, &stem );
+    FD_TEST( *sent-before==expect[i] );
+  }
+  free( mem );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -379,6 +416,7 @@ main( int     argc,
   test_wfs_state_transitions();
   test_wfs_stake_list();
   test_snapshot_hashes();
+  test_pull_limit();
 
   FD_LOG_NOTICE(( "pass" ));
   fd_halt();

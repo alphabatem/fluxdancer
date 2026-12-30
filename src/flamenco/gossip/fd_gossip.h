@@ -141,6 +141,9 @@ fd_gossip_set_identity( fd_gossip_t * gossip,
                         ulong         identity_outset );
 
 void
+fd_gossip_set_pull_response_limit( fd_gossip_t * gossip, ulong max_packets );
+
+void
 fd_gossip_set_shred_version( fd_gossip_t * gossip,
                              ushort        shred_version );
 

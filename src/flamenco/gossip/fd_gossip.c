@@ -100,10 +100,11 @@ struct fd_gossip_private {
     long last_replenish_nanos; /* last replenish timestamp in nanos  */
   } outbound_budget;
 
-  /* Per-request iteration budget for the CRDS hash scan in
-     rx_pull_request.  Reset at the start of each request. */
+  /* Both scan ranges share one request's budget. */
   struct {
     ulong remaining;
+    ulong packets;
+    ulong max_packets;
   } scan_budget;
 
   /* Sign requests in flight, oldest first.  The signer answers in
@@ -441,6 +442,7 @@ fd_gossip_new( void *                           shmem,
 
   gossip->outbound_budget.remaining            = 0UL;
   gossip->outbound_budget.last_replenish_nanos = now;
+  gossip->scan_budget.max_packets              = 0UL;
 
   gossip->sign_pend_head = 0UL;
   gossip->sign_pend_cnt  = 0UL;
@@ -556,6 +558,11 @@ fd_gossip_set_identity( fd_gossip_t * gossip,
 }
 
 void
+fd_gossip_set_pull_response_limit( fd_gossip_t * gossip, ulong max_packets ) {
+  gossip->scan_budget.max_packets = max_packets;
+}
+
+void
 fd_gossip_set_shred_version( fd_gossip_t * gossip,
                              ushort        shred_version ) {
   gossip->my_contact_info.ci->contact_info->shred_version = shred_version;
@@ -646,7 +653,7 @@ txbuild_flush( fd_gossip_t *         gossip,
 
 /* pull_scan_range iterates CRDS entries in [start_hash, end_hash] and
    appends values the caller is missing to pull_resp.  Returns 1 if a
-   budget was exhausted (iteration or outbound data), 0 if the range was
+   budget was exhausted (iterations, packets or bytes), 0 if the range was
    fully scanned. */
 
 static int
@@ -692,10 +699,11 @@ pull_scan_range( fd_gossip_t *         gossip,
       uchar const * crds_val;
       ulong         crds_size;
       fd_crds_entry_value( candidate, &crds_val, &crds_size );
-      if( FD_UNLIKELY( !fd_gossip_txbuild_can_fit( pull_resp, crds_size ) ) ) txbuild_flush( gossip, pull_resp, stem, peer_addr, now );
+      if( FD_UNLIKELY( !fd_gossip_txbuild_can_fit( pull_resp, crds_size ) ) ) {
+        txbuild_flush( gossip, pull_resp, stem, peer_addr, now );
+        if( FD_UNLIKELY( !gossip->outbound_budget.remaining || ++gossip->scan_budget.packets==gossip->scan_budget.max_packets ) ) return 1;
+      }
       fd_gossip_txbuild_append( pull_resp, crds_size, crds_val );
-
-      if( FD_UNLIKELY( !gossip->outbound_budget.remaining ) ) return 1;
     }
   }
   return 0;
@@ -777,6 +785,7 @@ rx_pull_request( fd_gossip_t *                    gossip,
      would otherwise round to near-zero. */
 
   gossip->scan_budget.remaining = fd_ulong_max( fd_crds_len( gossip->crds ) / 32UL, 1024UL );
+  gossip->scan_budget.packets   = 0UL;
 
   /* Compute the hash range [start_hash, end_hash] for this mask
      partition, then pick a random starting point within it.
