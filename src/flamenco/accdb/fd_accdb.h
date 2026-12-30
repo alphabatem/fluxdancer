@@ -786,7 +786,8 @@ fd_accdb_background( fd_accdb_t * accdb,
 void
 fd_accdb_note_reward_partition( fd_accdb_t * accdb );
 
-/* Minimum ticks between batches. Backlogs above two use a quarter interval during rewards with spare space, otherwise none. */
+/* Minimum ticks between batches. Above two pending, use a quarter interval during protected rewards,
+   an eighth at three with a spare partition, otherwise none. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );
