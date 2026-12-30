@@ -265,6 +265,71 @@ snap_write( fd_accdb_t *       accdb,
 }
 
 static void
+test_claims( void ) {
+  int fd;
+  fd_accdb_t * db = setup( &fd, 60000UL, 16384UL );
+  fd_accdb_disk_meta_t hdr = { .lamports=42UL, .size=FD_ACCDB_CLAIM_SZ, .generation=FD_ACCDB_DISK_GEN_SNAP(1UL) };
+  key_of( 1UL, hdr.pubkey );
+  hdr.owner[0] = 1;
+  fd_accdb_enable_claims( g_shmem, hdr.owner );
+  FD_TEST( g_shmem->claim_off && g_shmem->loc_hint_cnt<g_shmem->acc_max );
+  fd_accdb_claim_calendar_t * cal = (fd_accdb_claim_calendar_t *)( (uchar *)g_shmem + g_shmem->claim_off );
+  fd_accdb_fork_id_t root = fd_accdb_attach_child( db, SENTINEL );
+  fd_accdb_snapshot_load_begin( db );
+  uchar data[ FD_ACCDB_CLAIM_SZ ] = { 0x16,0xb7,0xf9,0x9d,0xf7,0x5f,0x96,0x60,1 };
+  FD_STORE( ulong, data+89, 42UL );
+  ulong off = fd_accdb_snapshot_reserve_write( db, sizeof(hdr)+sizeof(data), 0UL );
+  FD_TEST( pwrite( fd, &hdr, sizeof(hdr), (long)off )==(long)sizeof(hdr) );
+  FD_TEST( pwrite( fd, data, sizeof(data), (long)(off+sizeof(hdr)) )==(long)sizeof(data) );
+  uchar const * key = hdr.pubkey;
+  ulong slot=1UL, lamports=hdr.lamports, size=sizeof(data), ign, rep, lod, repl, ignl;
+  int ex=0;
+  uchar res;
+  FD_TEST( !fd_accdb_snapshot_write_batch( db, SENTINEL, 1UL, &key, &slot, &lamports, &size, &ex, &off, &ign, &rep, &lod, &repl, &ignl, &res ) );
+  fd_accdb_snapshot_claim( db, key, key, data, off );
+  fd_accdb_snapshot_claim( db, key, hdr.owner, data, off+1UL );
+  fd_accdb_snapshot_claim( db, key, hdr.owner, data, off );
+  fd_accdb_claim_window( db, 42UL, 1 );
+  FD_TEST( !g_shmem->claim_window );
+  fd_accdb_snapshot_load_end( db );
+  fd_accdb_reuse_snapshot_hints( db );
+  fd_accdb_claim_window( db, 42UL, 0 );
+  bg( db );
+  FD_TEST( !cal->cursor && cal->count[42UL%FD_ACCDB_CLAIM_BUCKETS]==1UL );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
+  fd_accdb_claim_window( db, 42UL, 1 );
+  bg( db );
+  FD_TEST( cal->cursor==4UL && fd_accdb_claim_wait_ns( db )<=3000000L );
+  fd_accdb_claim_window( db, 42UL, 0 );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
+  fd_accdb_claim_window( db, 42UL, 1 );
+  for( ulong i=0UL; i<8UL && cal->next!=LONG_MAX; i++ ) {
+    cal->next=0L;
+    bg( db );
+  }
+  FD_TEST( cal->cursor==(cal->next==LONG_MAX ? 16UL : 17UL) );
+  FD_TEST( fd_accdb_claim_wait_ns( db )==LONG_MAX );
+
+  fd_accdb_fork_id_t child = fd_accdb_attach_child( db, root );
+  fd_acc_t a[1];
+  int wr=1;
+  fd_accdb_acquire( db, child, 1UL, &key, &wr, a );
+  FD_TEST( a->lamports==42UL && a->data_len==size && !memcmp( a->data, data, size ) );
+  FD_TEST( ((fd_accdb_cache_line_t const *)a->prior_data)[-1].hot==1 );
+  FD_STORE( ulong, a->data+89, 43UL );
+  a->commit=1;
+  fd_accdb_release( db, 1UL, a );
+  FD_TEST( !cal->count[43UL%FD_ACCDB_CLAIM_BUCKETS] );
+  fd_accdb_advance_root( db, child );
+  fd_accdb_claim_window( db, 43UL, 0 );
+  bg( db );
+  FD_TEST( !cal->cursor && !cal->count[42UL%FD_ACCDB_CLAIM_BUCKETS] && cal->count[43UL%FD_ACCDB_CLAIM_BUCKETS]==1UL );
+  fd_accdb_reset( db );
+  FD_TEST( !cal->count[43UL%FD_ACCDB_CLAIM_BUCKETS] && !g_shmem->claim_window );
+  teardown( db, fd );
+}
+
+static void
 test_reward_compaction( void ) {
   int fd;
   fd_accdb_t * accdb = setup( &fd, 60000UL, 16384UL );
@@ -733,6 +798,7 @@ main( int     argc,
   fd_boot( &argc, &argv );
   test_churn();
   test_reward_compaction();
+  test_claims();
   test_snapshot();
   test_snapshot_race();
   test_incr_race( 1 );
