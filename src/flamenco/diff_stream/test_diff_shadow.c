@@ -34,6 +34,7 @@ write_key( ulong lane, int before, int after, enum fd_diff_kind kind ) {
   fd_accdb_unwrite_one( db, &a );
   uchar record[512];
   ulong end = read_word( 256UL+32UL*lane ), sz=end-head;
+  FD_TEST( read_word( 280UL+32UL*lane )==end );
   FD_TEST( sz<=sizeof(record) && sz>=120UL );
   FD_TEST( pread( fd, record, sz, (off_t)(4096UL+lane*capacity+head) )==(long)sz );
   uint len = FD_LOAD( uint, record );
@@ -185,12 +186,15 @@ check_sparse_commit( fd_runtime_t * rt, ulong len, uint mask ) {
 
 static void
 check_demo_overrun( void ) {
+  ulong reserved = read_word( 280UL );
   FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 256L )==sizeof(capacity) );
   fd_diff_shadow_slot( 55UL );
+  FD_TEST( read_word( 280UL )==reserved );
   FD_TEST( read_word( 64UL )==1UL && read_word( 256UL )==capacity );
   FD_TEST( pwrite( fd, &capacity, sizeof(capacity), 264L )==sizeof(capacity) );
   fd_diff_shadow_slot( 56UL );
   FD_TEST( read_word( 256UL )==capacity+120UL && fd_diff_capture );
+  FD_TEST( read_word( 280UL )==capacity+120UL );
 }
 
 int
