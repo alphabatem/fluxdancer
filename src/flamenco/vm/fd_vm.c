@@ -665,7 +665,7 @@ fd_vm_init(
   return vm;
 }
 
-ulong
+inline __attribute__((always_inline)) ulong
 fd_vm_mem_haddr_slow( fd_vm_t *     vm,
                       ulong         vaddr,
                       ulong         sz,

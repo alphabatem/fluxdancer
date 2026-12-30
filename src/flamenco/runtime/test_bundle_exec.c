@@ -1576,6 +1576,33 @@ test_inactive_stake_update( fd_svm_mini_t * mini ) {
 }
 
 static void
+test_program_demotion( void ) {
+  static fd_txn_p_t txnp[1];
+  fd_txn_in_t in = { .txn = txnp };
+  fd_txn_out_t * out = &env->txn_out[0];
+  fd_txn_t * txn = TXN( txnp );
+  txn->transaction_version  = FD_TXN_V0;
+  txn->signature_cnt        = 1;
+  txn->acct_addr_cnt        = 2;
+  txn->addr_table_adtl_cnt  = 1;
+  txn->instr_cnt            = 1;
+  txn->instr[0].program_id  = 1;
+  out->accounts.cnt = 3;
+  out->accounts.keys[0] = (fd_pubkey_t){ .ul = { 1UL } };
+  out->accounts.keys[1] = (fd_pubkey_t){ .ul = { 2UL } };
+  out->accounts.keys[2] = fd_solana_bpf_loader_upgradeable_program_id;
+  out->accounts.keys[2].uc[31] ^= 1;
+  FD_TEST(  fd_runtime_account_is_writable_idx( &in, out, 0 ) );
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  out->accounts.keys[2] = fd_solana_bpf_loader_upgradeable_program_id;
+  FD_TEST(  fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  txn->readonly_unsigned_cnt = 1;
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 1 ) );
+  txn->addr_table_adtl_writable_cnt = 1;
+  FD_TEST( !fd_runtime_account_is_writable_idx( &in, out, 2 ) );
+}
+
+static void
 test_v1_account_lock_limit( fd_svm_mini_t * mini ) {
   setup_env( env, mini );
 
@@ -1613,12 +1640,21 @@ test_v1_account_lock_limit( fd_svm_mini_t * mini ) {
     FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==cases[c].err );
   }
 
-  /* Duplicates past the old limit are still caught */
+  /* Matching prefixes and bucket collisions still require a full key match. */
   TXN( txnp )->transaction_version = FD_TXN_V1;
   env->bank->f.features.increase_tx_v1_account_lock_limit_96 = 0UL;
   txn_out->accounts.cnt = (uchar)MAX_TX_ACCOUNT_LOCKS;
+  fd_pubkey_t key = txn_out->accounts.keys[ 0 ];
+  key.uc[31] = 1;
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &key )==ULONG_MAX );
+  txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-2UL ] = key;
+  FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_EXECUTE_SUCCESS );
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &txn_out->accounts.keys[ 0 ] )==0UL );
   txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-1UL ] = txn_out->accounts.keys[ 0 ];
   FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE );
+  txn_out->accounts.keys[ MAX_TX_ACCOUNT_LOCKS-1UL ] = key;
+  FD_TEST( fd_executor_validate_account_locks( env->bank, &env->txn_in, txn_out )==FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE );
+  FD_TEST( fd_runtime_find_index_of_account( txn_out, &key )==MAX_TX_ACCOUNT_LOCKS-1UL );
 }
 
 int
@@ -1632,6 +1668,7 @@ main( int     argc,
   test_cancel_bundle( mini );
   test_inactive_stake_update( mini );
   test_v1_account_lock_limit( mini );
+  test_program_demotion();
 
   FD_LOG_NOTICE(( "pass" ));
   fd_svm_test_halt( mini );

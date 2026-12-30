@@ -2912,6 +2912,7 @@ on_snapshot_message( fd_replay_tile_t *  ctx,
   ulong msg = fd_ssmsg_sig_message( sig );
   if( FD_LIKELY( msg==FD_SSMSG_DONE ) ) {
     long snapshot_done_nanos = fd_log_wallclock();
+    if( fd_diff_shadow_feed() ) fd_accdb_reuse_snapshot_hints( ctx->accdb );
 
     /* An end of message notification indicates the snapshot is loaded.
        Replay is able to start executing from this point onwards. */
@@ -3875,8 +3876,8 @@ after_credit( fd_replay_tile_t *  ctx,
   if( FD_UNLIKELY( ctx->reward_next && fd_tickcount()>=ctx->reward_next ) ) {
     uchar const * keys[32];
     ulong cnt = fd_stake_rewards_lookahead_next( ctx->reward_cursor, keys, 32UL );
-    ctx->reward_next = cnt==32UL ? fd_tickcount()+ctx->reward_interval : 0L;
-    for( ulong i=0UL; i<cnt; i++ ) fd_accdb_readahead_prefix( ctx->accdb, keys[i], FD_STAKE_STATE_SZ );
+    ctx->reward_next = cnt==32UL ? fd_tickcount()+fd_stake_rewards_lookahead_delay( ctx->reward_cursor, ctx->reward_interval ) : 0L;
+    fd_accdb_readahead_cold( ctx->accdb, cnt, keys, FD_STAKE_STATE_SZ );
     if( cnt ) *charge_busy = 1;
   }
 }

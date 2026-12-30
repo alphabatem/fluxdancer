@@ -113,7 +113,6 @@ fd_accdb_shmem_footprint( ulong max_accounts,
   l = FD_LAYOUT_APPEND( l, alignof(uint),            chain_cnt*sizeof(uint)                                  );
   l = FD_LAYOUT_APPEND( l, alignof(fd_accdb_accmeta_t), acc_max*sizeof(fd_accdb_accmeta_t)                   );
   l = FD_LAYOUT_APPEND( l, FD_ACCDB_LOC_ALIGN,       fd_accdb_loc_footprint( loc_bkt )                       );
-  l = FD_LAYOUT_APPEND( l, alignof(uint),            loc_bkt ? acc_max*2UL*sizeof(uint) : 0UL                    );
   l = FD_LAYOUT_APPEND( l, alignof(fd_accdb_chunk_t), chunk_max*sizeof(fd_accdb_chunk_t)                     );
   l = FD_LAYOUT_APPEND( l, partition_pool_align(),   partition_pool_footprint( partition_cnt )               );
   for( ulong k=0UL; k<FD_ACCDB_COMPACTION_LAYER_CNT; k++ ) {
@@ -122,6 +121,7 @@ fd_accdb_shmem_footprint( ulong max_accounts,
   l = FD_LAYOUT_APPEND( l, deferred_free_dlist_align(), deferred_free_dlist_footprint()                      );
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) {
     l = FD_LAYOUT_APPEND( l, alignof(fd_accdb_cache_line_t), cache_class_max[c]*fd_accdb_cache_slot_sz[c]   );
+    if( !c && loc_bkt ) l = FD_LAYOUT_APPEND( l, alignof(uint), acc_max*2UL*sizeof(uint) );
   }
   l = FD_LAYOUT_APPEND( l, alignof(uint),            delta_chain_cnt*sizeof(uint)                            );
   l = FD_LAYOUT_APPEND( l, alignof(fd_accdb_delta_t),max_incremental_accounts*sizeof(fd_accdb_delta_t)       );
@@ -295,7 +295,6 @@ fd_accdb_shmem_new( void * shmem,
   void * _acc_map          = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),            chain_cnt*sizeof(uint)                                  );
   void * _acc_pool_ele     = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_accmeta_t), acc_max*sizeof(fd_accdb_accmeta_t)                          );
   void * _loc              = FD_SCRATCH_ALLOC_APPEND( l, FD_ACCDB_LOC_ALIGN,       fd_accdb_loc_footprint( loc_bkt )                       );
-  void * _loc_hint         = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),            loc_bkt ? acc_max*2UL*sizeof(uint) : 0UL                    );
   void * _chunk_pool_ele   = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_chunk_t), chunk_max*sizeof(fd_accdb_chunk_t)                    );
   void * _partition_pool   = FD_SCRATCH_ALLOC_APPEND( l, partition_pool_align(),   partition_pool_footprint( partition_cnt )               );
   void * _compaction_dlists[ FD_ACCDB_COMPACTION_LAYER_CNT ];
@@ -303,9 +302,11 @@ fd_accdb_shmem_new( void * shmem,
     _compaction_dlists[ k ] = FD_SCRATCH_ALLOC_APPEND( l, compaction_dlist_align(), compaction_dlist_footprint()                           );
   }
   void * _deferred_free_dlist = FD_SCRATCH_ALLOC_APPEND( l, deferred_free_dlist_align(), deferred_free_dlist_footprint()                   );
+  void * _loc_hint = NULL;
   void * _cache_regions[ FD_ACCDB_CACHE_CLASS_CNT ];
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) {
     _cache_regions[ c ] = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_cache_line_t), cache_class_max[c]*fd_accdb_cache_slot_sz[c]        );
+    if( !c && loc_bkt ) _loc_hint = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint), acc_max*2UL*sizeof(uint) );
   }
   void * _delta_map  = FD_SCRATCH_ALLOC_APPEND( l, alignof(uint),             delta_chain_cnt*sizeof(uint)                      );
   void * _delta_pool = FD_SCRATCH_ALLOC_APPEND( l, alignof(fd_accdb_delta_t), max_incremental_accounts*sizeof(fd_accdb_delta_t) );

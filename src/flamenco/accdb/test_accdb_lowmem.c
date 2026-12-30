@@ -175,14 +175,17 @@ test_churn( void ) {
     }
     if( i0 & 1UL ) fd_accdb_acquire_with_hint( accdb, root, 32UL, pks, wr, acc, 200UL );
     else           fd_accdb_acquire( accdb, root, 32UL, pks, wr, acc );
+    ulong sum = 0UL;
     for( ulong k=0UL; k<32UL; k++ ) {
       ulong i = ( i0 + k*613UL ) % n;
       if( ver[ i ]==ULONG_MAX ) { FD_TEST( !acc[ k ].lamports ); continue; }
       FD_TEST( acc[ k ].lamports==val_lamports( i, ver[ i ] ) );
       FD_TEST( acc[ k ].data_len==val_len( i, ver[ i ] ) );
+      sum += acc[ k ].data_len;
       for( ulong b=0UL; b<acc[ k ].data_len; b++ ) FD_TEST( acc[ k ].data[ b ]==val_byte( i, ver[ i ], b ) );
     }
     fd_accdb_release( accdb, 32UL, acc );
+    FD_TEST( fd_accdb_data_len_sum( accdb, root, 32UL, pks )==sum );
     bg( accdb );
   }
   ulong ra = fd_accdb_shmetrics( accdb )->loc_readaheads - ra0;
@@ -274,11 +277,14 @@ test_reward_compaction( void ) {
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+200L ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 0L, t, t ) );
   m->compactions_requested++;
-  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
-  m->compactions_requested--;
+  FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+24L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+25L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t+200L, t+201L ) );
   m->disk_current_bytes++;
   fd_accdb_note_reward_partition( accdb );
   FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L ) );
+  FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
+  m->compactions_requested--;
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L ) );
   teardown( accdb, fd );
 }
@@ -318,14 +324,14 @@ test_snapshot( void ) {
   fd_accdb_snapshot_load_end( accdb );
   FD_LOG_NOTICE(( "full load: acc_live %lu (R holds %lu)", g_shmem->acc_live, g_shmem->acc_max ));
   FD_TEST( !g_shmem->acc_live );   /* a full load writes L only */
-  uchar key[32]; key_of( 1UL, key );
+  uchar key[32]; key_of( 4UL, key );
   ulong reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead_prefix( accdb, key, 82UL );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
-  check_acct( accdb, root, 1UL, ver[1] );
+  check_acct( accdb, root, 4UL, ver[4] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
   fd_accdb_readahead_prefix( accdb, key, 82UL );
@@ -335,17 +341,24 @@ test_snapshot( void ) {
   ulong mask = g_shmem->chain_cnt-1UL;
   ulong hash = fd_hash32( key, g_shmem->seed );
   uchar other[32];
-  ulong collision = 2UL;
-  for( ; collision<n; collision++ ) {
+  ulong collisions = 0UL;
+  for( ulong collision=2UL; collision<n && collisions<2UL; collision++ ) {
     if( !(collision%5UL) ) continue; /* Keep the incremental keys cold. */
     key_of( collision, other );
-    if( other[0]!=key[0] && !((fd_hash32( other, g_shmem->seed )^hash) & mask) ) break;
+    if( other[0]==key[0] || ((fd_hash32( other, g_shmem->seed )^hash) & mask) ) continue;
+    fd_accdb_readahead( accdb, other );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
+    uchar const * pair[] = { key, other };
+    ulong cold = fd_accdb_shmetrics( accdb )->loc_readaheads - reads;
+    fd_accdb_readahead_batch( accdb, 2UL, pair );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads+2UL*cold );
+    check_acct( accdb, root, collision, ver[collision] );
+    reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+    fd_accdb_readahead_batch( accdb, 2UL, pair );
+    FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
+    collisions++;
   }
-  FD_TEST( collision<n );
-  fd_accdb_readahead( accdb, other );
-  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads );
-  check_acct( accdb, root, collision, ver[collision] );
-  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  FD_TEST( collisions==2UL );
   fd_accdb_readahead( accdb, key );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads==reads );
 
@@ -353,6 +366,9 @@ test_snapshot( void ) {
      the new versions; their rooted versions stay in L). */
   fd_accdb_fork_id_t inc = fd_accdb_attach_child( accdb, root );
   fd_accdb_snapshot_load_begin( accdb );
+  ulong small = g_shmem->cache_class_max[0];
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( g_shmem->loc_hint_off && g_shmem->cache_class_max[0]==small );
   for( ulong i0=0UL; i0<n; i0+=40UL ) {
     ulong idx[ 8 ], slot[ 8 ], v[ 8 ], cnt=0UL;
     uchar res[ 8 ];
@@ -367,16 +383,36 @@ test_snapshot( void ) {
   key_of( 5UL, pk[0] ); key_of( 2UL, pk[1] ); key_of( 6UL, pk[2] ); key_of( n, pk[3] );
   ulong common = val_len( 2UL, 0UL ) + val_len( 6UL, 1UL );
   ulong live = g_shmem->acc_live;
+  reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
+  fd_accdb_readahead_cold( accdb, 4UL, keys, 200UL );
+  FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>=reads+3UL && g_shmem->acc_live==live );
+  ulong len;
+  FD_TEST( fd_accdb_lamports_and_len( accdb, root, pk[0], &len )==val_lamports( 5UL, 0UL ) && len==val_len( 5UL, 0UL ) );
+  FD_TEST( fd_accdb_lamports_and_len( accdb, inc,  pk[0], &len )==val_lamports( 5UL, 2UL ) && len==val_len( 5UL, 2UL ) );
+  FD_TEST( !fd_accdb_lamports_and_len( accdb, inc, pk[3], &len ) && !len );
   FD_TEST( !fd_accdb_data_len_sum( accdb, root, 0UL, NULL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
   FD_TEST( fd_accdb_data_len_sum( accdb, inc,  4UL, keys )==common+val_len( 5UL, 2UL ) );
   FD_TEST( g_shmem->acc_live==live );
+  FD_TEST( fd_accdb_prepare_data_len_sum( accdb, root, 4UL, keys )==common+val_len( 5UL, 0UL ) );
+  reads = fd_accdb_metrics( accdb )->read_ops;
+  FD_TEST( fd_accdb_prepare_data_len_sum( accdb, inc, 4UL, keys )==common+val_len( 5UL, 2UL ) );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==reads );
+  check_acct( accdb, root, 2UL, 0UL );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==reads+1UL );
   ulong hint0 = fd_accdb_shmetrics( accdb )->loc_root_hint_hit;
   fd_accdb_advance_root( accdb, inc );
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( g_shmem->loc_hint_off );
   bg( accdb );
   ulong hints = fd_accdb_shmetrics( accdb )->loc_root_hint_hit - hint0;
   FD_LOG_NOTICE(( "incremental root: %lu slots from the load's hint", hints ));
   FD_TEST( hints>0UL );   /* every incremental key was found in L at load: no root-time L search */
+
+  ulong extra = g_shmem->acc_max*2UL*sizeof(uint)/fd_accdb_cache_slot_sz[0];
+  fd_accdb_reuse_snapshot_hints( accdb );
+  fd_accdb_reuse_snapshot_hints( accdb );
+  FD_TEST( !g_shmem->loc_hint_off && g_shmem->cache_class_max[0]==small+extra );
 
   key_of( 5UL, key );  /* incremental metadata in R, payload on disk */
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
@@ -420,6 +456,7 @@ test_snapshot( void ) {
   FD_LOG_NOTICE(( "snapshot: relocated %lu compactions %lu promoted %lu evicted %lu",
                   sm->accounts_relocated, sm->compactions_completed, m->loc_promoted, m->loc_evicted ));
   FD_TEST( sm->compactions_completed>0UL );
+  FD_TEST( g_shmem->cache_class_init[0].val==small+extra );
   free( ver );
   teardown( accdb, fd );
 }

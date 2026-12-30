@@ -360,8 +360,8 @@ test_mainnet( char const * filename       FD_PARAM_UNUSED,
   uint  cus_consumed[ MAX_TXN_PER_BLOCK ];
   ulong txn_cnt = 0UL;
 
-  FD_TEST( fd_rdisp_footprint( MAX_TXN_PER_BLOCK, 1UL, 0UL )<TEST_FOOTPRINT );
-  fd_rdisp_t * disp = fd_rdisp_join( fd_rdisp_new( footprint, MAX_TXN_PER_BLOCK, 1UL, 0UL, SEED ) );
+  FD_TEST( fd_rdisp_footprint( MAX_TXN_PER_BLOCK, 4UL, 0UL )<TEST_FOOTPRINT );
+  fd_rdisp_t * disp = fd_rdisp_join( fd_rdisp_new( footprint, MAX_TXN_PER_BLOCK, 4UL, 0UL, SEED ) );
   FD_TEST( disp );
 
   long insert_duration = -fd_tickcount();

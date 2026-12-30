@@ -773,11 +773,13 @@ fd_executor_validate_account_locks( fd_bank_t *          bank,
 
   /* Duplicate account check
      https://github.com/anza-xyz/agave/blob/v4.5.0/accounts-db/src/account_locks.rs#L172-L173 */
-  for( ushort i=0; i<txn_out->accounts.cnt; i++ ) {
-    for( ushort j=(ushort)(i+1U); j<txn_out->accounts.cnt; j++ ) {
-      if( FD_UNLIKELY( !memcmp( &txn_out->accounts.keys[i], &txn_out->accounts.keys[j], sizeof(fd_pubkey_t) ) ) ) {
-        return FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE;
-      }
+  uchar seen[ 256 ] = {0};
+  for( ulong i=0UL; i<txn_out->accounts.cnt; i++ ) {
+    fd_pubkey_t const * key = &txn_out->accounts.keys[ i ];
+    uchar b = key->uc[ 8 ]; /* Avoid common address prefixes. */
+    if( FD_LIKELY( !seen[ b ] ) ) { seen[ b ] = 1; continue; }
+    for( ulong j=0UL; j<i; j++ ) {
+      if( FD_UNLIKELY( fd_pubkey_eq( key, &txn_out->accounts.keys[ j ] ) ) ) return FD_RUNTIME_TXN_ERR_ACCOUNT_LOADED_TWICE;
     }
   }
 
@@ -1301,8 +1303,8 @@ fd_executor_txn_will_fail( fd_runtime_t *       runtime,
   *out_loaded_sz = 0UL;
 
   /* First, validate the fee payer */
-  ulong fee_payer_lamp = fd_accdb_lamports( accdb, fork_id, txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ].uc );
-  ulong fee_payer_dlen = fd_accdb_data_len( accdb, fork_id, txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ].uc );
+  ulong fee_payer_dlen;
+  ulong fee_payer_lamp = fd_accdb_lamports_and_len( accdb, fork_id, txn_out->accounts.keys[ FD_FEE_PAYER_TXN_IDX ].uc, &fee_payer_dlen );
   ulong min_balance    = fee_payer_dlen ? fd_rent_exempt_minimum_balance( &bank->f.rent, FD_SYSTEM_PROGRAM_NONCE_DLEN ) : 0UL;
   ulong fee            = fd_ulong_sat_add( txn_out->details.execution_fee, txn_out->details.priority_fee );
   if( (fee_payer_dlen && fee_payer_dlen!=FD_SYSTEM_PROGRAM_NONCE_DLEN) ||
@@ -1320,7 +1322,7 @@ fd_executor_txn_will_fail( fd_runtime_t *       runtime,
       keys[ cnt++ ] = txn_out->accounts.keys[ i ].uc;
     }
   }
-  ulong loaded_sz = fee_payer_dlen + fd_accdb_data_len_sum( accdb, fork_id, cnt, keys );
+  ulong loaded_sz = fee_payer_dlen + fd_accdb_prepare_data_len_sum( accdb, fork_id, cnt, keys );
   *out_loaded_sz = loaded_sz;
   return loaded_sz>txn_out->details.compute_budget.loaded_accounts_data_size_limit &&
          !fd_sysvar_instructions_offsets_overflow( TXN( txn_in->txn ) );

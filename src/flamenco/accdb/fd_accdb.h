@@ -129,8 +129,9 @@ fd_accdb_join( void * shaccdb );
    accordingly, the same way it does for in-shmem joiner_epochs[].
 
    Only fd_accdb_read_one_nocache, fd_accdb_read_one_meta, fd_accdb_exists,
-   fd_accdb_lamports, fd_accdb_data_len, and fd_accdb_metrics are supported
-   on a readonly join; any other API is undefined behavior. */
+   fd_accdb_lamports, fd_accdb_lamports_and_len, fd_accdb_data_len,
+   and fd_accdb_metrics are supported on a readonly join.
+   Any other API is undefined behavior. */
 
 fd_accdb_t *
 fd_accdb_join_readonly( void *             ljoin,
@@ -149,6 +150,11 @@ fd_accdb_snapshot_load_begin( fd_accdb_t * accdb );
 
 void
 fd_accdb_snapshot_load_end( fd_accdb_t * accdb );
+
+/* After the last snapshot load and before replay, donate incremental
+   lookup scratch to the small-account cache for this database's lifetime. */
+void
+fd_accdb_reuse_snapshot_hints( fd_accdb_t * accdb );
 
 /* fd_accdb_snapshot_recover_delta appends into the accdb delta set the
    accounts modified at fork_id.
@@ -384,9 +390,20 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
 void
 fd_accdb_readahead( fd_accdb_t * accdb, uchar const pubkey[32] );
 
+/* Same hints for up to FD_ACCDB_MAX_TX_ACCOUNT_LOCKS keys in one transaction. */
+void
+fd_accdb_readahead_batch( fd_accdb_t * accdb, ulong cnt, uchar const * const * pubkeys );
+
 /* Limit the hint to the record header and up to cap data bytes. */
 void
 fd_accdb_readahead_prefix( fd_accdb_t * accdb, uchar const pubkey[32], ulong cap );
+
+/* Hint a cold batch directly from the disk index, up to FD_ACCDB_MAX_TX_ACCOUNT_LOCKS keys. */
+void
+fd_accdb_readahead_cold( fd_accdb_t *          accdb,
+                          ulong                 cnt,
+                          uchar const * const * pubkeys,
+                          ulong                 data_len );
 
 void
 fd_accdb_acquire_a( fd_accdb_t *          accdb,
@@ -565,6 +582,13 @@ fd_accdb_read_one_meta( fd_accdb_t *       accdb,
                         uchar *            out_owner,
                         ulong *            out_data_len );
 
+/* Read both values from the same visible version. Absent accounts yield zeroes. */
+ulong
+fd_accdb_lamports_and_len( fd_accdb_t *       accdb,
+                           fd_accdb_fork_id_t fork_id,
+                           uchar const *      pubkey,
+                           ulong *            data_len );
+
 /* fd_accdb_lamports returns the lamports of the account at fork_id, or
    zero if the account does not exist. */
 
@@ -588,6 +612,13 @@ fd_accdb_data_len_sum( fd_accdb_t *          accdb,
                        fd_accdb_fork_id_t    fork_id,
                        ulong                 cnt,
                        uchar const * const * pubkeys );
+
+/* Same sum before an acquire. May cache rooted metadata on a writable join. */
+ulong
+fd_accdb_prepare_data_len_sum( fd_accdb_t *          accdb,
+                               fd_accdb_fork_id_t    fork_id,
+                               ulong                 cnt,
+                               uchar const * const * pubkeys );
 
 /* fd_accdb_reset clears in-memory index state and re-establishes pool
    joins.  Generation and request/completion counters are preserved.
@@ -737,7 +768,7 @@ fd_accdb_background( fd_accdb_t * accdb,
 void
 fd_accdb_note_reward_partition( fd_accdb_t * accdb );
 
-/* Minimum ticks between batches with one or two compactions pending. Zero disables pacing. */
+/* Minimum ticks between batches. Backlogs above two use a quarter interval during rewards with spare space, otherwise none. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );
