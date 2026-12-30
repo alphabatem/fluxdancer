@@ -29,7 +29,7 @@ test_order( void ) {
   FD_TEST( fd_repair_strat_query( strat, &u )==&strat->cur.peers[ 2 ] );
 
   for( ulong i=0UL; i<32UL; i++ ) {
-    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, ULONG_MAX );
+    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, ULONG_MAX, ULONG_MAX );
     FD_TEST( peer && peer!=fd_repair_strat_query( strat, &u ) ); /* staked only */
     fd_repair_strat_request_done( strat, &peer->id_key, 150L*1000000L, 0 );
   }
@@ -38,7 +38,7 @@ test_order( void ) {
 
   fd_repair_strat_request_done( strat, &u, 10L*1000000L, 0 );
   FD_TEST( fd_repair_strat_query( strat, &u )->bucket==FD_REPAIR_STRAT_BUCKET_25MS );
-  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &u ) );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &u ) );
   fd_repair_strat_request_done( strat, &u, 10L*1000000L, 0 );
 
   /* One slow reply demotes it, its jitter counting against it as in
@@ -63,7 +63,7 @@ test_order( void ) {
   FD_TEST( fd_repair_strat_query( strat, &a )->bucket==fd_repair_strat_query( strat, &b )->bucket );
   fd_repair_strat_query( strat, &b )->out_cnt = 5U;
   for( ulong i=0UL; i<4UL; i++ ) {
-    FD_TEST( fd_repair_strat_pick( strat, 0L, 1, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
+    FD_TEST( fd_repair_strat_pick( strat, 0L, 1, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
     fd_repair_strat_request_done( strat, &a, 150L*1000000L, 0 );
   }
 
@@ -73,8 +73,8 @@ test_order( void ) {
   fd_repair_strat_request_failed( strat, &a, 100L );
   fd_repair_strat_request_failed( strat, &b, 100L );
   FD_TEST( fd_repair_strat_query( strat, &a )->srtt_ns==srtt );
-  FD_TEST( !fd_repair_strat_pick( strat, 50L, 1, ULONG_MAX ) );
-  FD_TEST(  fd_repair_strat_pick( strat, 100L, 1, ULONG_MAX ) );
+  FD_TEST( !fd_repair_strat_pick( strat, 50L, 1, ULONG_MAX, ULONG_MAX ) );
+  FD_TEST(  fd_repair_strat_pick( strat, 100L, 1, ULONG_MAX, ULONG_MAX ) );
 
   /* A shorter ban, eg. an expiry after a verify failure, keeps the
      longer one. */
@@ -99,14 +99,14 @@ test_inflight_and_remove( void ) {
   fd_repair_strat_contact_info_updated( strat, &a, 2U, 1 );
   FD_TEST( fd_repair_strat_hedge_ns( fd_repair_strat_query( strat, &a ) )==FD_REPAIR_STRAT_HEDGE_NS );
 
-  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
-  FD_TEST( !fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX ) );
+  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
+  FD_TEST( !fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX ) );
   fd_repair_strat_request_done( strat, &a, 1000000L, 0 );
-  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &a ) );
 
   fd_repair_strat_contact_info_removed( strat, &a );
   FD_TEST( fd_repair_strat_query( strat, &a )==&strat->cur.peers[ 0 ] && !strat->cur.peers[ 0 ].ip4 );
-  FD_TEST( !fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX ) );
+  FD_TEST( !fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX ) );
 
   ulong free_cnt = strat->free_cnt;
   fd_repair_strat_contact_info_updated( strat, &u, 3U, 1 );
@@ -117,7 +117,7 @@ test_inflight_and_remove( void ) {
   /* A banned unstaked peer frees its slot too. */
 
   fd_repair_strat_contact_info_updated( strat, &u, 3U, 1 );
-  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &u ) );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &u ) );
   fd_repair_strat_request_failed( strat, &u, 100L );
   fd_repair_strat_contact_info_removed( strat, &u );
   FD_TEST( strat->free_cnt==free_cnt && !fd_repair_strat_query( strat, &u ) );
@@ -173,7 +173,7 @@ test_retry_spread( void ) {
   ulong seen = 0UL;
   ulong last = ULONG_MAX;
   for( ulong i=0UL; i<8UL; i++ ) {
-    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, last );
+    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, last, ULONG_MAX );
     ulong                    slot = (ulong)( peer-strat->cur.peers );
     FD_TEST( slot!=last );
     seen |= 1UL<<slot;
@@ -195,7 +195,7 @@ test_retry_spread( void ) {
   seen = 0UL;
   last = ULONG_MAX;
   for( ulong i=0UL; i<8UL; i++ ) {
-    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, last );
+    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, 1, last, ULONG_MAX );
     FD_TEST( strat->cursor[ b ]==i%4UL );
     last  = (ulong)( peer-strat->cur.peers );
     seen |= 1UL<<last;
@@ -203,10 +203,18 @@ test_retry_spread( void ) {
   }
   FD_TEST( fd_ulong_popcnt( seen )>=3 );
 
-  /* The only available peer is still picked. */
-
-  for( ulong i=1UL; i<4UL; i++ ) fd_repair_strat_request_failed( strat, &ids[ i ].key, 100L );
-  FD_TEST( fd_repair_strat_pick( strat, 0L, 1, 0UL )==&strat->cur.peers[ 0 ] );
+  /* Try a slower third peer before retrying either of the last two. */
+  for( ulong i=0UL; i<2UL; i++ ) {
+    fd_repair_strat_peer_t * peer = &strat->cur.peers[ i ];
+    peer->srtt_ns = 0L; peer->rttvar_ns = 0L;
+    fd_repair_strat_request_done( strat, &peer->id_key, 8000000L, 0 );
+  }
+  fd_repair_strat_request_failed( strat, &ids[ 3 ].key, 100L );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, 0UL, 1UL )==&strat->cur.peers[ 2 ] );
+  fd_repair_strat_request_failed( strat, &ids[ 2 ].key, 100L );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 0, 0UL, 1UL )==&strat->cur.peers[ 1 ] );
+  fd_repair_strat_request_failed( strat, &ids[ 1 ].key, 100L );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, 1, 0UL, 1UL )==&strat->cur.peers[ 0 ] );
 
   /* A re-sort that swaps two peers remaps a saved slot to its peer, and
      a peer that left maps to none. */
@@ -293,8 +301,8 @@ test_byid_and_stuck( void ) {
   FD_TEST( hit[ 1 ]>hit[ 2 ] );
   for( ulong i=0UL; i<3UL; i++ ) fd_repair_strat_request_failed( strat, &ids[ i ].key, 1000L );
   FD_TEST( !fd_repair_strat_pick_staked( strat, 200L, ULONG_MAX, 7UL ) ); /* the unstaked peer is never drawn */
-  FD_TEST( !fd_repair_strat_pick( strat, 200L, 1, ULONG_MAX ) );
-  FD_TEST( fd_repair_strat_pick( strat, 200L, 0, ULONG_MAX )==fd_repair_strat_query( strat, &u.key ) );
+  FD_TEST( !fd_repair_strat_pick( strat, 200L, 1, ULONG_MAX, ULONG_MAX ) );
+  FD_TEST( fd_repair_strat_pick( strat, 200L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &u.key ) );
 }
 
 int
