@@ -3057,6 +3057,7 @@ deliver_rotor_fec_up( fd_replay_tile_t * ctx,
   fec->slot                  = slot;
   fec->fec_set_idx           = fec_set_idx;
   fec->update_parent_fec_idx = update_parent_fec_idx;
+  fec->fec_completed_ts_nanos = slot_complete ? 1L : (long)fec_set_idx+1L; /* Last set arrived first. */
   fec->mr                    = *mr;
   fec->parent_slot           = parent_slot;
   fec->parent_block_id       = *parent_block_id;
@@ -3153,6 +3154,7 @@ test_process_rotor_fec_update_parent_prefix( fd_wksp_t * wksp ) {
   FD_TEST( fd_banks_pool_used_cnt( ctx->banks )==used0+1UL );
   fd_block_id_ele_t * ele4 = fd_block_id_map_ele_query( ctx->block_id_map, &slot_key, NULL, ctx->block_id_arr );
   FD_TEST( ele4 && ele4->latest_fec_idx==k );
+  FD_TEST( ele4->max_fec_rx_ns==(long)k+1L );
 
   /* FEC sets 4 and 5, footer and alpentick, continue the same bank. */
   fd_hash_t mr4 = { .ul = { 404 } }, mr5 = { .ul = { 405 } };
@@ -3160,6 +3162,7 @@ test_process_rotor_fec_update_parent_prefix( fd_wksp_t * wksp ) {
   FD_TEST( mock_sched_fec_ingest_cnt==2UL && mock_sched_fec_last_first==0U && mock_sched_fec_last_up==0U );
   FD_TEST( !deliver_rotor_fec_up( ctx, 4UL, k+2U*FD_FEC_SHRED_CNT, k, 0UL, &parent_bid, &mr5, 1, 1 ) );
   FD_TEST( mock_sched_fec_ingest_cnt==3UL && mock_sched_fec_last_first==0U );
+  FD_TEST( ele4->max_fec_rx_ns==(long)(k+FD_FEC_SHRED_CNT)+1L );
   FD_TEST( fd_banks_pool_used_cnt( ctx->banks )==used0+1UL );
 
   FD_LOG_NOTICE(( "pass: test_process_rotor_fec_update_parent_prefix" ));
