@@ -632,6 +632,9 @@ typedef struct {
   ulong               completed_cnt;
 } per_lane_info_t;
 
+#define EMA_ALPHA     (0.005f)
+#define EMA_DECAY_CNT (64UL)
+
 /* We maintain one map from pubkeys to acct_info_t, acct_map.  The
    ACTIVE pubkeys in this map have >0 references in one of the staging
    lane DAGs.  When an account goes to 0 references it stays in the map
@@ -685,6 +688,7 @@ struct fd_rdisp {
   ustlt_t          * ustlt_pool; /* a flat array, not an fd_pool */
   ustlt_map_t      * ustlt_map;
   ustlt_dlist_t      ustlt_free[ 1 ];
+  float              ema_decay[ EMA_DECAY_CNT ];
 };
 
 typedef struct fd_rdisp fd_rdisp_t;
@@ -731,6 +735,11 @@ fd_rdisp_footprint( ulong depth,
   return FD_LAYOUT_FINI( l, fd_rdisp_align() );
 }
 
+static inline float
+ema_decay( ulong delta ) {
+  return powf( 1.0f-EMA_ALPHA, 0.05f+(float)delta );
+}
+
 void *
 fd_rdisp_new( void * mem,
               ulong  depth,
@@ -767,6 +776,9 @@ fd_rdisp_new( void * mem,
   disp->acct_extra        = acct_extra;
   disp->global_insert_cnt = 0UL;
   disp->unstaged_lblk_num = 0UL;
+#if !FD_RDISP_DISABLE_EMA
+  for( ulong i=0UL; i<EMA_DECAY_CNT; i++ ) disp->ema_decay[ i ] = ema_decay( i );
+#endif
 
   fd_rdisp_txn_t * temp_pool_join = pool_join( pool_new( _pool, depth+1UL ) );
   for( ulong i=0UL; i<depth+1UL; i++ ) temp_pool_join[ i ].in_degree = IN_DEGREE_FREE;
@@ -1300,14 +1312,13 @@ fd_rdisp_rekey_block( fd_rdisp_t *           disp,
    that it is in [0, 1), which is why floating point arithmetic is
    acceptable here. */
 static inline float
-update_ema( acct_info_t * info,
-            ulong         global_insert_cnt ) {
+update_ema( acct_info_t *      info,
+            fd_rdisp_t const * disp ) {
 #if FD_RDISP_DISABLE_EMA
   (void)info;
-  (void)global_insert_cnt;
+  (void)disp;
   return 0.0f;
 #else
-#define ALPHA 0.005f
   /* The normal EMA update equation is
                 e_i = (alpha) * x_i + (1-alpha)*e_{i-1},
      where alpha is a constant in (0,1).  Let L be the last reference of
@@ -1324,13 +1335,16 @@ update_ema( acct_info_t * info,
      2^24 away, we don't use a delta of 0.  We also want to make sure
      that even with inexact float math, we never get to 1.0, so we bias
      the exponent up slightly. */
+  ulong global_insert_cnt = disp->global_insert_cnt;
   ulong last_ref = (ulong)info->last_ref;
   ulong delta = fd_ulong_max( (global_insert_cnt - last_ref) & 0xFFFFFFUL, 1UL );
-  float ema_refs = ALPHA + powf( 1.0f-ALPHA, 0.05f+(float)delta ) * info->ema_refs;
+  float decay = 0.0f;
+  if( delta<EMA_DECAY_CNT )       decay = disp->ema_decay[ delta ];
+  else if( info->ema_refs!=0.0f ) decay = ema_decay( delta );
+  float ema_refs = EMA_ALPHA + decay * info->ema_refs;
 
   info->ema_refs = ema_refs;
   info->last_ref = (uint)(global_insert_cnt & 0xFFFFFFUL);
-#undef ALPHA
 
   return ema_refs;
 #endif
@@ -1432,7 +1446,7 @@ add_edges( fd_rdisp_t           * disp,
        earlier, we'll use the probability of non-conflict as the
        fractional part of the score. */
     if( FD_LIKELY( update_score ) ) {
-      float score_change = 1.0f - update_ema( ai, disp->global_insert_cnt );
+      float score_change = 1.0f - update_ema( ai, disp );
       ele->score *= fd_float_if( writable, score_change, 1.0f );
     }
 
@@ -1551,7 +1565,7 @@ add_unstaged_edges( fd_rdisp_t * disp,
       /* since these are unstaged, we don't bother moving accounts
          around */
       float score_change = 1.0f;
-      if( FD_LIKELY( idx!=ULONG_MAX ) ) score_change = 1.0f - update_ema( disp->acct_pool+idx, disp->global_insert_cnt );
+      if( FD_LIKELY( idx!=ULONG_MAX ) ) score_change = 1.0f - update_ema( disp->acct_pool+idx, disp );
       ele->score *= fd_float_if( writable & update_score, score_change, 1.0f );
     }
     if( ((!!writable) & FD_LIKELY( !!new_wr )) ) {
