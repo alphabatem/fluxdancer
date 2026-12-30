@@ -472,6 +472,7 @@ struct fd_config {
 
     struct {
       ushort repair_client_listen_port;
+      int    early_window_repair;
     } repair;
 
     struct {

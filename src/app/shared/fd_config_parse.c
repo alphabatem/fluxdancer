@@ -246,6 +246,7 @@ fd_config_extract_pod( uchar *       pod,
   CFG_POP      ( bool,   tiles.rpc.delay_startup                          );
 
   CFG_POP      ( ushort, tiles.repair.repair_client_listen_port           );
+  CFG_POP      ( bool,   tiles.repair.early_window_repair                );
 
   CFG_POP      ( bool,   tiles.rserve.enabled                             );
   CFG_POP      ( ushort, tiles.rserve.repair_serve_listen_port            );

@@ -1939,6 +1939,10 @@ telemetry = true
         # network.
         repair_client_listen_port = 8701
 
+        # Check partial sets after 180 ms if the slot's last set has
+        # been complete for 60 ms. This can increase repair traffic.
+        early_window_repair = false
+
     [tiles.rserve]
         # If the repair server is enabled.
         enabled = true

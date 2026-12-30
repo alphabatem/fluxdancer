@@ -603,6 +603,7 @@ struct fd_topo_tile {
       ulong   max_shreds_per_block;
       int     allow_private_address;
       int     report_repair_requests;
+      int     early_window_repair;
 
       ulong   repair_sign_depth;
       ulong   repair_sign_cnt;
