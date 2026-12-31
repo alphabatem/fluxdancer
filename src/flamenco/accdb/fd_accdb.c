@@ -119,6 +119,7 @@ struct __attribute__((aligned(FD_ACCDB_ALIGN))) fd_accdb_private {
      acc_pool, and whether a pass is under way (high to low water). */
   ulong evict_hand;
   int   evicting;
+  int   compaction_dense;
 
   uchar * cache [ FD_ACCDB_CACHE_CLASS_CNT ];
 
@@ -410,6 +411,7 @@ fd_accdb_new( void *              ljoin,
   accdb->carry_layer = 0UL;
   accdb->compaction_ticks    = 0L;
   accdb->compaction_interval = 0L;
+  accdb->compaction_dense    = 0;
 
   accdb->delta.chains = (uint *)             ( (uchar *)shmem + shmem->delta.chain_off );
   accdb->delta.pool   = (fd_accdb_delta_t *) ( (uchar *)shmem + shmem->delta.ele_off   );
@@ -3027,7 +3029,7 @@ background_compact( fd_accdb_t * accdb,
      reading from it. */
   long last = compact->compacting_now ? accdb->compaction_ticks : 0L;
   int paced = accdb->compaction_interval &&
-              fd_accdb_compaction_paced( accdb->shmem, accdb->compaction_interval, last, fd_tickcount() );
+              fd_accdb_compaction_paced( accdb->shmem, accdb->compaction_interval, last, fd_tickcount(), accdb->compaction_dense );
   if( FD_UNLIKELY( compact->compaction_ready_epoch>=min_epoch || paced ) ) {
     FD_COMPILER_MFENCE();
     FD_VOLATILE( *accdb->my_epoch_slot ) = ULONG_MAX;
@@ -3205,6 +3207,8 @@ background_compact( fd_accdb_t * accdb,
   fd_racesan_hook( "accdb_compact:post_relocate" );
 
   compact->compaction_offset += span;
+  /* Small records can fill the iovec long before the scan buffer. */
+  accdb->compaction_dense = live_cnt==IOV_MAX && span<(512UL<<10);
 #if FD_HAS_RACESAN
   fd_accdb_dbg_compact_scanned += span;
 #endif
