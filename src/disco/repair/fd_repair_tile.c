@@ -170,6 +170,7 @@ struct fd_repair_tile {
   ulong     cert_slot0;      /* staked: first cert slot, 0 if none yet */
   ulong     turbine_slot0;   /* unstaked: first turbine slot, 0 if none yet */
   ulong     catchup_slot;    /* highest slot past the window with a verified cert (staked) or signed future shred (unstaked), 0 if none yet */
+  long      next_catchup_ns; /* next distant block allowed to start repair under load */
   ulong     highest_fec_complete_slot; /* highest slot a FEC set completed for off the network, our leader sets excluded: the cluster tip, 0 if none yet */
 
   /* Snapshot */
@@ -1146,6 +1147,13 @@ after_credit( fd_repair_tile_t *  ctx,
                                                                                   NULL;
     if( FD_UNLIKELY( !treap ) ) break;
     fd_repair_blk_t * blk = fd_repair_treap_fwd_iter_ele( fd_repair_treap_fwd_iter_init( treap, repair->blk_pool ), repair->blk_pool );
+    /* Leave room for near parents.  Keep probing even if delivery stalls. */
+    if( FD_UNLIKELY( !ctx->staked && treap==repair->eager_treap && ctx->catchup_slot>=repair->root+repair->slot_max &&
+                     timeout_prq_cnt( ctx->eager_prq )>=512UL && !blk->wait_fec_cnt && blk->cmpl_fec_cnt>blk->buff_fec_cnt &&
+                     blk->parent_slot!=ULONG_MAX && blk->parent_slot>=fd_ulong_max( repair->root, ctx->metrics->slot_highest_repaired )+32UL ) ) {
+      if( now<ctx->next_catchup_ns ) break;
+      ctx->next_catchup_ns = now+160000000L;
+    }
     fd_repair_treap_ele_remove( treap, blk, repair->blk_pool );
     discover( ctx, blk, now );
   }
