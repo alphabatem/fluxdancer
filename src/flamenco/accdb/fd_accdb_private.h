@@ -805,7 +805,7 @@ struct fd_accdb_shmem_private {
 };
 
 static inline int
-fd_accdb_compaction_paced( fd_accdb_shmem_t const * shmem, long interval, long last, long now ) {
+fd_accdb_compaction_paced( fd_accdb_shmem_t const * shmem, long interval, long last, long now, int dense ) {
   fd_accdb_shmem_metrics_t const * m = shmem->shmetrics;
   long reward = FD_VOLATILE_CONST( shmem->reward_ticks );
   ulong pending = FD_VOLATILE_CONST( m->compactions_requested ) - m->compactions_completed;
@@ -814,7 +814,7 @@ fd_accdb_compaction_paced( fd_accdb_shmem_t const * shmem, long interval, long l
   int paying = reward && (ulong)(now-reward)<2UL*(ulong)interval;
   if( pending==3UL ) {
     if( paying ) return last && now-last<interval/4L;
-    return last && now-last<interval/8L &&
+    return last && now-last<(interval>>(dense ? 4 : 3)) &&
            FD_VOLATILE_CONST( shmem->partition_max )<FD_VOLATILE_CONST( shmem->partition_fallocated );
   }
   return paying || (last && now-last<interval);
