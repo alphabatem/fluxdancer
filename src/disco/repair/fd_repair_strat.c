@@ -262,7 +262,13 @@ fd_repair_strat_request_done( fd_repair_strat_t * self,
   peer->byid_expired_cnt = fd_uint_if( byid, 0U, peer->byid_expired_cnt ); /* a positional reply does not vouch for by-id */
   peer->rttvar_ns = fd_long_if( !!peer->srtt_ns, (3L*peer->rttvar_ns+(long)fd_long_abs( peer->srtt_ns-rtt ))/4L, rtt/2L ); /* RFC 6298 */
   peer->srtt_ns   = fd_long_if( !!peer->srtt_ns, (7L*peer->srtt_ns+rtt)/8L,                                   rtt     );
-  place( self, (ulong)( peer-self->cur.peers ) );
+  ulong idx  = (ulong)( peer-self->cur.peers );
+  ulong prev = peer->bucket;
+  place( self, idx );
+
+  /* Reconsider a responder among older slow samples on demotion or improving RTT. */
+  if( FD_UNLIKELY( peer->bucket>=FD_REPAIR_STRAT_BUCKET_100MS && (peer->bucket>prev || rtt<peer->srtt_ns) ) )
+    self->cursor[ peer->bucket ] = (idx-1UL)%FD_REPAIR_STRAT_PEER_MAX;
 }
 
 void
