@@ -1301,7 +1301,8 @@ after_credit( fd_repair_tile_t *  ctx,
 
     long hedge  = fd_long_if( escape, 1L<<24, fd_long_min( fd_long_max( fd_repair_strat_hedge_ns( peer ), 1L<<24 ), FD_REPAIR_STRAT_HEDGE_NS ) );
     /* Cap the first two stalled retries for a partial FEC set near the tip. */
-    if( FD_UNLIKELY( stuck && req.attempt<=2U && rcvd && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX && !ctx->staked && caught_up( ctx ) ) )
+    if( FD_UNLIKELY( stuck && req.attempt<=2U && rcvd && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX &&
+                     req.slot>ctx->metrics->slot_highest_repaired && !ctx->staked && caught_up( ctx ) ) )
       hedge = fd_long_min( hedge, 1L<<25 );
     req.timeout = now+hedge; /* no backoff: a re-pick gets a new shred nonce, and a random escape pick does not slow the next one */
     req.attempt   = (uchar)fd_uint_min( req.attempt+1U, UCHAR_MAX );
