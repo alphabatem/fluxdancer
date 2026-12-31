@@ -78,9 +78,9 @@ place( fd_repair_strat_t * self,
   fd_repair_strat_peer_t * peer = &self->cur.peers[ idx ];
   fd_repair_strat_set_remove( self->buckets[ peer->bucket ], idx );
   peer->bucket = bucket( peer );
-  /* Recheck a measured peer one request at a time after a burst. */
-  uint limit = fd_uint_if( (peer->expired_cnt>=FD_REPAIR_STRAT_STALE_MAX) & (!!peer->srtt_ns), 1U, FD_REPAIR_STRAT_INFLIGHT_MAX );
-  if( FD_LIKELY( peer->ip4 && peer->out_cnt<limit ) ) fd_repair_strat_set_insert( self->buckets[ peer->bucket ], idx );
+  /* Let a saturated batch drain before rechecking the peer. */
+  if( FD_UNLIKELY( peer->expired_cnt && peer->stale_after>FD_REPAIR_STRAT_STALE_MAX && peer->srtt_ns && peer->out_cnt ) ) return;
+  if( FD_LIKELY( peer->ip4 && peer->out_cnt<FD_REPAIR_STRAT_INFLIGHT_MAX ) ) fd_repair_strat_set_insert( self->buckets[ peer->bucket ], idx );
 }
 
 void

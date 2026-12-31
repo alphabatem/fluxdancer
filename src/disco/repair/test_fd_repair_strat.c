@@ -106,7 +106,10 @@ test_burst_expiry( void ) {
   fd_repair_strat_request_done( strat, &a, 1000000L, 0 );
   fd_repair_strat_peer_t * peer = fd_repair_strat_query( strat, &a );
   for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) FD_TEST( fd_repair_strat_pick_staked( strat, 0L, ULONG_MAX, 0UL )==peer );
-  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) FD_TEST( !fd_repair_strat_request_expired( strat, &a, 100L, 0 ) );
+  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) {
+    FD_TEST( !fd_repair_strat_request_expired( strat, &a, 100L, 0 ) );
+    FD_TEST( fd_repair_strat_set_test( strat->buckets[ peer->bucket ], 0UL )==(!peer->out_cnt) );
+  }
   for( uint i=0U; i<FD_REPAIR_STRAT_STALE_MAX; i++ ) {
     FD_TEST( peer->srtt_ns && fd_repair_strat_set_test( strat->buckets[ peer->bucket ], 0UL ) );
     FD_TEST( fd_repair_strat_pick_staked( strat, 0L, ULONG_MAX, 0UL )==peer );
