@@ -415,6 +415,11 @@ discover( fd_repair_tile_t * ctx,
 
 FD_STATIC_ASSERT( FD_FEC_BLK_MAX<=FD_EVENT_BLOCK_RECEIVED_FEC_SETS_MAX, block_received_fec_sets );
 
+static inline int
+caught_up( fd_repair_tile_t const * ctx ) {
+  return fd_ulong_max( ctx->metrics->slot_current, ctx->catchup_slot )<=ctx->metrics->slot_highest_repaired+4UL;
+}
+
 static void
 report_block_received( void *                  ctx_,
                        fd_repair_blk_t const * blk ) {
@@ -433,7 +438,7 @@ report_block_received( void *                  ctx_,
   ev->cancelled_time   = fd_ulong_if( ev->cancelled, (ulong)blk->telemetry.cancelled_ts, 0UL );
   ev->notarized        = is_known && !is_leader;
   ev->is_leader        = is_leader;
-  ev->caught_up        = fd_ulong_max( ctx->metrics->slot_current, ctx->catchup_slot )<=ctx->metrics->slot_highest_repaired+4UL;
+  ev->caught_up        = caught_up( ctx );
   ev->fec_set_count    = blk->cmpl_fec_cnt;
   ev->slot_complete    = !!blk->cmpl_fec_cnt;
   ev->equivocation_detected_shred  = blk->telemetry.cancelled_reason==FD_EVENT_BLOCK_RECEIVED_CANCELLED_REASON_MERKLE_ROOT_MISMATCH;
@@ -1295,6 +1300,9 @@ after_credit( fd_repair_tile_t *  ctx,
     if( FD_LIKELY( req_cnt ) ) *req_cnt += (uint)fd_uint_popcnt( mask );
 
     long hedge  = fd_long_if( escape, 1L<<24, fd_long_min( fd_long_max( fd_repair_strat_hedge_ns( peer ), 1L<<24 ), FD_REPAIR_STRAT_HEDGE_NS ) );
+    /* Cap the first two stalled retries for a partial FEC set near the tip. */
+    if( FD_UNLIKELY( stuck && req.attempt<=2U && rcvd && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX && !ctx->staked && caught_up( ctx ) ) )
+      hedge = fd_long_min( hedge, 1L<<25 );
     req.timeout = now+hedge; /* no backoff: a re-pick gets a new shred nonce, and a random escape pick does not slow the next one */
     req.attempt   = (uchar)fd_uint_min( req.attempt+1U, UCHAR_MAX );
     req.last_peer = (ushort)( 1UL+(ulong)( peer-ctx->strat->cur.peers ) );
