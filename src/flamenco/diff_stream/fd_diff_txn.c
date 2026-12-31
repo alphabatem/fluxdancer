@@ -19,7 +19,7 @@ struct txn_view {
   fd_accdb_fork_id_t fork_id;
   fd_txn_out_t const * out;
   uchar mint[32], program[32];
-  int cached, decimals, has_token_program, prefetched;
+  int cached, decimals, has_token_program, prefetched[2];
   uchar skip_token[MAX_TX_ACCOUNT_LOCKS];
 };
 
@@ -40,7 +40,7 @@ prefetch_mints( struct txn_view const * v, uchar const * mint, uchar const * pro
 }
 
 static int
-mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, int post ) {
+mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, int post, int closing, int extended ) {
   if( !memcmp( mint, fd_solana_spl_native_mint_id.uc, 32 ) ) return 9;
   uchar bytes[166], owner[32];
   uchar const * data=bytes;
@@ -58,15 +58,20 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
     mint_owner=current ? a->owner : a->prior_owner;
   } else {
     if( v->cached && !memcmp( mint, v->mint, 32 ) && !memcmp( program, v->program, 32 ) ) return v->decimals;
+    /* Start other mint reads before blocking on the first one in a bulk close. */
+    if( FD_UNLIKELY( closing && !v->cached && v->out->accounts.cnt>=16UL ) ) {
+      v->prefetched[extended]=1;
+      prefetch_mints( v, mint, program );
+    }
     int src=fd_accdb_read_one_prefix( v->rt->accdb, v->fork_id, mint, &lamports, &exec, owner, bytes, sizeof(bytes), &len );
-    if( FD_UNLIKELY( !v->prefetched && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) {
-      v->prefetched=1;
+    if( FD_UNLIKELY( !v->prefetched[extended] && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) {
+      v->prefetched[extended]=1;
       prefetch_mints( v, mint, program );
     }
   }
   int decimals=-1;
   if( lamports && !memcmp( mint_owner, program, 32 ) &&
-      (len==82UL || (len>165UL && len!=355UL && !memcmp( program, token_2022, 32 ) && data[165]==1)) && data[45]==1 )
+      (len==82UL || (len>165UL && len!=355UL && extended && data[165]==1)) && data[45]==1 )
     decimals=data[44];
   if( !a ) { memcpy( v->mint, mint, 32 ); memcpy( v->program, program, 32 ); v->cached=1; v->decimals=decimals; }
   return decimals;
@@ -74,13 +79,13 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
 
 static int
 token_balance( fd_pb_encoder_t * p, uint tag, struct txn_view * v, ulong lamports,
-               uchar const * owner, uchar const * data, ulong len ) {
+               uchar const * owner, uchar const * data, ulong len, int closing ) {
   if( !lamports || len<165UL || len==355UL ) return 1;
   int extended=!memcmp( owner, token_2022, 32 );
   if( !extended && memcmp( owner, fd_solana_spl_token_id.uc, 32 ) ) return 1;
   if( (len!=165UL && (!extended || data[165]!=2)) || (data[108]!=1 && data[108]!=2) ||
       FD_LOAD( uint, data+72 )>1U || FD_LOAD( uint, data+109 )>1U || FD_LOAD( uint, data+129 )>1U ) return 1;
-  int decimals=mint_decimals( v, data, owner, tag==6 );
+  int decimals=mint_decimals( v, data, owner, tag==6, closing, extended );
   return fd_pb_submsg_open( p, tag ) && fd_pb_push_bytes( p, 1, data, 32 ) &&
          fd_pb_push_bytes( p, 2, data+32, 32 ) && fd_pb_push_uint64( p, 3, FD_LOAD( ulong, data+64 ) ) &&
          (!extended || fd_pb_push_bool( p, 4, 1 )) && (decimals<0 || fd_pb_push_uint32( p, 5, (uint)decimals )) &&
@@ -106,9 +111,9 @@ account( fd_pb_encoder_t * p, struct txn_view * v, ulong i, ulong static_cnt ) {
       (out->accounts.is_writable[i] && !fd_pb_push_bool( p, 3, 1 )) ||
       (i>=static_cnt && !fd_pb_push_bytes( p, 4, key, 32 )) ) return 0;
   if( v->has_token_program && !v->skip_token[i] ) {
-    if( !token_balance( p, 5, v, a->prior_lamports, a->prior_owner, a->prior_data, a->prior_data_len ) ||
+    if( !token_balance( p, 5, v, a->prior_lamports, a->prior_owner, a->prior_data, a->prior_data_len, !balance ) ||
         !token_balance( p, 6, v, balance, written ? a->owner : a->prior_owner, written ? a->data : a->prior_data,
-                        written ? a->data_len : a->prior_data_len ) ) return 0;
+                        written ? a->data_len : a->prior_data_len, 0 ) ) return 0;
   }
   return !!fd_pb_submsg_close( p );
 }
