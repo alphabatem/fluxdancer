@@ -7,7 +7,7 @@
    latency buckets by srtt+rttvar/4.  A pick takes the fastest
    bucket's cheaper of the next two peers by srtt*(out_cnt+1), the
    cursor advancing one peer so every peer meets every neighbor,
-   every FD_REPAIR_STRAT_EXPLORE-th pick tries an unmeasured peer first,
+   one pick per FD_REPAIR_STRAT_EXPLORE tries an unmeasured peer first,
    and a request is hedged after srtt+4*rttvar (RFC 6298).  It also
    estimates each leader's turbine time, which decides how long a
    missing FEC set waits for turbine before it is repaired. */
@@ -17,7 +17,7 @@
 
 #define FD_REPAIR_STRAT_PEER_MAX     FD_CONTACT_INFO_TABLE_SIZE
 #define FD_REPAIR_STRAT_INFLIGHT_MAX (8U)
-#define FD_REPAIR_STRAT_EXPLORE      (16UL) /* every 16th pick tries an unmeasured peer first */
+#define FD_REPAIR_STRAT_EXPLORE      (16UL)
 #define FD_REPAIR_STRAT_ESCAPE_TOP   (100UL) /* an escape pick draws only from the top stake ranks, small stakers are often far or offline */
 #define FD_REPAIR_STRAT_EXPIRED_MAX  (32U)  /* requests in a row a peer leaves unanswered before it is banned */
 #define FD_REPAIR_STRAT_BYID_MAX     (4U)   /* by-id requests in a row, other replies aside */
@@ -134,9 +134,14 @@ void
 fd_repair_strat_contact_info_removed( fd_repair_strat_t * self,
                                       fd_pubkey_t const * id_key );
 
+#define FD_REPAIR_STRAT_PICK_ANY    (0)
+#define FD_REPAIR_STRAT_PICK_STAKED (1)
+#define FD_REPAIR_STRAT_PICK_URGENT (2)
+
 /* fd_repair_strat_pick returns the peer for a request and counts it in
-   flight, or NULL if none is available.  staked restricts it to staked
-   peers.  The fastest bucket with an available peer wins; within it the
+   flight, or NULL if none is available.  STAKED restricts it to staked
+   peers.  URGENT can defer exploration by up to four picks.
+   The fastest bucket with an available peer wins; within it the
    cheaper of the next two peers after its cursor, in stake order.
    Skip banned peers. Try prior, then avoid, only if no other peer is
    available (ULONG_MAX for none). */
@@ -144,7 +149,7 @@ fd_repair_strat_contact_info_removed( fd_repair_strat_t * self,
 fd_repair_strat_peer_t *
 fd_repair_strat_pick( fd_repair_strat_t * self,
                       long                now,
-                      int                 staked,
+                      int                 policy,
                       ulong               avoid,
                       ulong               prior );
 

@@ -173,11 +173,13 @@ fd_repair_strat_contact_info_removed( fd_repair_strat_t * self,
 fd_repair_strat_peer_t *
 fd_repair_strat_pick( fd_repair_strat_t * self,
                       long                now,
-                      int                 staked,
+                      int                 policy,
                       ulong               avoid,
                       ulong               prior ) {
-  ulong end      = fd_ulong_if( staked,   self->staked_cnt, FD_REPAIR_STRAT_PEER_MAX );
-  int   explore  = !( ++self->pick_cnt   % FD_REPAIR_STRAT_EXPLORE );
+  ulong end      = fd_ulong_if( policy==FD_REPAIR_STRAT_PICK_STAKED, self->staked_cnt, FD_REPAIR_STRAT_PEER_MAX );
+  ulong interval = FD_REPAIR_STRAT_EXPLORE + fd_ulong_if( policy==FD_REPAIR_STRAT_PICK_URGENT, 4UL, 0UL );
+  int   explore  = ++self->pick_cnt>=interval;
+  if( explore ) self->pick_cnt -= FD_REPAIR_STRAT_EXPLORE; /* keep the next probe on schedule */
   ulong fallback = ULONG_MAX;
   for( ulong i=0UL; i<FD_REPAIR_STRAT_BUCKET_CNT; i++ ) {
     ulong                         b     = fd_ulong_if( explore, (i+FD_REPAIR_STRAT_BUCKET_UNMEASURED)%FD_REPAIR_STRAT_BUCKET_CNT, i ); /* unmeasured first when exploring */

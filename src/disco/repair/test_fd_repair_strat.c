@@ -305,6 +305,25 @@ test_byid_and_stuck( void ) {
   FD_TEST( fd_repair_strat_pick( strat, 200L, 0, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &u.key ) );
 }
 
+static void
+test_exploration( void ) {
+  fd_repair_strat_t * strat = fd_repair_strat_join( fd_repair_strat_new( mem, 42UL ) );
+  fd_pubkey_t a = key( 1 ), b = key( 2 );
+  fd_repair_strat_contact_info_updated( strat, &a, 1U, 1 );
+  fd_repair_strat_contact_info_updated( strat, &b, 2U, 1 );
+  fd_repair_strat_request_done( strat, &a, 1000000L, 0 );
+
+  for( ulong i=1UL; i<=64UL; i++ ) {
+    int policy = i<=20UL || i==48UL ? FD_REPAIR_STRAT_PICK_URGENT : FD_REPAIR_STRAT_PICK_ANY;
+    fd_repair_strat_peer_t * peer = fd_repair_strat_pick( strat, 0L, policy, ULONG_MAX, ULONG_MAX );
+    int probe = i==20UL || i==32UL || i==49UL || i==64UL;
+    FD_TEST( peer==fd_repair_strat_query( strat, probe ? &b : &a ) );
+    fd_repair_strat_request_failed( strat, &peer->id_key, 0L );
+  }
+  fd_repair_strat_contact_info_removed( strat, &a );
+  FD_TEST( fd_repair_strat_pick( strat, 0L, FD_REPAIR_STRAT_PICK_URGENT, ULONG_MAX, ULONG_MAX )==fd_repair_strat_query( strat, &b ) );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -313,6 +332,7 @@ main( int     argc,
   test_inflight_and_remove();
   test_turbine();
   test_retry_spread();
+  test_exploration();
   test_byid_and_stuck();
   FD_LOG_NOTICE(( "pass" ));
   fd_halt();
