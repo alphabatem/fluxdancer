@@ -96,6 +96,32 @@ test_order( void ) {
   FD_TEST( fd_repair_strat_hedge_ns( fd_repair_strat_query( strat, &a ) )==srtt+4L*fd_repair_strat_query( strat, &a )->rttvar_ns );
 }
 
+static void
+test_burst_expiry( void ) {
+  fd_repair_strat_t * strat = fd_repair_strat_join( fd_repair_strat_new( mem, 42UL ) );
+  fd_pubkey_t a = key( 1 );
+  fd_stake_weight_t stake = { .key = a, .stake = 1UL };
+  fd_repair_strat_epoch_advanced( strat, &stake, 1UL );
+  fd_repair_strat_contact_info_updated( strat, &a, 2U, 1 );
+  fd_repair_strat_request_done( strat, &a, 1000000L, 0 );
+  fd_repair_strat_peer_t * peer = fd_repair_strat_query( strat, &a );
+  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) FD_TEST( fd_repair_strat_pick_staked( strat, 0L, ULONG_MAX, 0UL )==peer );
+  for( uint i=0U; i<FD_REPAIR_STRAT_INFLIGHT_MAX; i++ ) {
+    FD_TEST( !fd_repair_strat_request_expired( strat, &a, 100L, 0 ) );
+    FD_TEST( fd_repair_strat_set_test( strat->buckets[ peer->bucket ], 0UL )==(!peer->out_cnt) );
+  }
+  for( uint i=0U; i<FD_REPAIR_STRAT_STALE_MAX; i++ ) {
+    FD_TEST( peer->srtt_ns && fd_repair_strat_set_test( strat->buckets[ peer->bucket ], 0UL ) );
+    FD_TEST( fd_repair_strat_pick_staked( strat, 0L, ULONG_MAX, 0UL )==peer );
+    FD_TEST( !fd_repair_strat_set_test( strat->buckets[ peer->bucket ], 0UL ) );
+    FD_TEST( !fd_repair_strat_request_expired( strat, &a, 100L, 0 ) );
+  }
+  FD_TEST( !peer->srtt_ns && !peer->ban_ts );
+  fd_repair_strat_request_done( strat, &a, 1000000L, 0 );
+  for( uint i=0U; i<FD_REPAIR_STRAT_STALE_MAX; i++ ) FD_TEST( !fd_repair_strat_request_expired( strat, &a, 100L, 0 ) );
+  FD_TEST( !peer->srtt_ns );
+}
+
 /* A peer at the in-flight cap leaves its bucket until a request ends;
    removing a contact info frees an unstaked slot but keeps a staked or
    banned one; an unmeasured peer hedges after the default. */
@@ -312,6 +338,7 @@ main( int     argc,
       char ** argv ) {
   fd_boot( &argc, &argv );
   test_order();
+  test_burst_expiry();
   test_inflight_and_remove();
   test_turbine();
   test_retry_spread();

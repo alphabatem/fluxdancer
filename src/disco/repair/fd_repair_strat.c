@@ -78,6 +78,8 @@ place( fd_repair_strat_t * self,
   fd_repair_strat_peer_t * peer = &self->cur.peers[ idx ];
   fd_repair_strat_set_remove( self->buckets[ peer->bucket ], idx );
   peer->bucket = bucket( peer );
+  /* Let a saturated batch drain before rechecking the peer. */
+  if( FD_UNLIKELY( peer->expired_cnt && peer->stale_after>FD_REPAIR_STRAT_STALE_MAX && peer->srtt_ns && peer->out_cnt ) ) return;
   if( FD_LIKELY( peer->ip4 && peer->out_cnt<FD_REPAIR_STRAT_INFLIGHT_MAX ) ) fd_repair_strat_set_insert( self->buckets[ peer->bucket ], idx );
 }
 
@@ -285,11 +287,12 @@ fd_repair_strat_request_expired( fd_repair_strat_t * self,
   fd_repair_strat_peer_t * peer = fd_repair_strat_peer_map_ele_query( self->cur.map, id_key, NULL, self->cur.peers );
   if( FD_UNLIKELY( !peer ) ) return 0; /* forgotten while the request was in flight */
 
+  if( !peer->expired_cnt ) peer->stale_after = FD_REPAIR_STRAT_STALE_MAX + fd_uint_if( peer->out_cnt==FD_REPAIR_STRAT_INFLIGHT_MAX, peer->out_cnt, 0U );
   peer->out_cnt -= !!peer->out_cnt;
   peer->byid_expired_cnt += (uint)!!byid;
   int byid_ban = peer->byid_expired_cnt>=FD_REPAIR_STRAT_BYID_MAX;
   int ban      = fd_int_if( byid_ban, 1, -(++peer->expired_cnt>=FD_REPAIR_STRAT_EXPIRED_MAX) );
-  if( peer->expired_cnt==FD_REPAIR_STRAT_STALE_MAX ) peer->srtt_ns = peer->rttvar_ns = 0L;
+  if( peer->expired_cnt==peer->stale_after ) peer->srtt_ns = peer->rttvar_ns = 0L;
   if( FD_UNLIKELY( ban ) ) {
     peer->ban_ts           = fd_long_max( peer->ban_ts, ban_ts );
     peer->expired_cnt      = 0U;
