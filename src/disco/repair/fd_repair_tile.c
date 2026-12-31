@@ -1211,8 +1211,11 @@ after_credit( fd_repair_tile_t *  ctx,
     int  escaped = !!peer;
     ctx->metrics->req_stuck_escaped += (ulong)!!peer;
     if( FD_UNLIKELY( peer ) ) fd_histf_sample( ctx->metrics->escape_hedge, (ulong)fd_long_if( !!peer->srtt_ns, peer->srtt_ns+4L*peer->rttvar_ns, FD_REPAIR_STRAT_HEDGE_NS ) ); /* uncapped */
-    ulong prior = blk->eager && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX && stuck>=2U ? (ulong)req.prior_peer-1UL : ULONG_MAX;
-    if( FD_LIKELY( !peer ) ) peer = fd_repair_strat_pick( ctx->strat, now, !blk->eager && req.attempt, (ulong)req.last_peer-1UL, prior );
+    int   window = eager && tag==FD_REPAIR_SERDE_TAG_WINDOW_INDEX;
+    ulong prior  = window && stuck>=2U ? (ulong)req.prior_peer-1UL : ULONG_MAX;
+    int   policy = !eager && req.attempt ? FD_REPAIR_STRAT_PICK_STAKED : FD_REPAIR_STRAT_PICK_ANY;
+    if( window && fec && fec->first_ts && (req.attempt || blk->cmpl_fec_cnt) ) policy = FD_REPAIR_STRAT_PICK_URGENT;
+    if( FD_LIKELY( !peer ) ) peer = fd_repair_strat_pick( ctx->strat, now, policy, (ulong)req.last_peer-1UL, prior );
     if( FD_UNLIKELY( !peer ) ) {
       ctx->metrics->req_no_peer++;
       ctx->metrics->req_no_staked_peer += (ulong)( !blk->eager && req.attempt );
