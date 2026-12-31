@@ -182,6 +182,18 @@ test_retry_spread( void ) {
   }
   FD_TEST( seen==0xfUL );
 
+  /* Demotion and improving RTT give a responder a turn in a slow bucket. */
+  ulong * cursor = &strat->cursor[ FD_REPAIR_STRAT_BUCKET_100MS ];
+  *cursor = 1UL;
+  fd_repair_strat_request_done( strat, &ids[ 0 ].key, 250L*1000000L, 0 );
+  FD_TEST( *cursor==FD_REPAIR_STRAT_PEER_MAX-1UL );
+  *cursor = 2UL;
+  fd_repair_strat_request_done( strat, &ids[ 0 ].key, 30L*1000000L, 0 );
+  FD_TEST( *cursor==FD_REPAIR_STRAT_PEER_MAX-1UL );
+  *cursor = 3UL;
+  fd_repair_strat_request_done( strat, &ids[ 0 ].key, 60L*1000000L, 0 );
+  FD_TEST( *cursor==3UL );
+
   /* With unequal rtts the cursor still moves one peer a pick when the
      avoided peer is next, so the winners are not a fixed pair. */
 
