@@ -205,6 +205,7 @@ struct fd_repair_tile {
   int               allow_private_address;
   int               report_repair_requests;
   fd_pubkey_t *     ping_deque;
+  ulong             probe_cursor[ FD_REPAIR_STRAT_BUCKET_100MS+1UL ];
   fd_ip4_udp_hdrs_t net_hdr[1];
   ushort            net_id;
   uchar             net_buf[ FD_NET_MTU ];
@@ -701,6 +702,27 @@ handle_votor( fd_repair_tile_t * ctx,
   }
 }
 
+/* Refresh idle repair handshakes without moving the request cursors. */
+static void
+probe_idle_peer( fd_repair_tile_t * ctx ) {
+  ulong roots = ctx->metrics->replay_root_advanced;
+  if( ctx->staked || roots%2UL || !ping_deque_empty( ctx->ping_deque ) ) return;
+  if( ctx->catchup_slot>ctx->metrics->slot_highest_repaired ) return;
+
+  ulong                         b   = (roots/2UL) % (FD_REPAIR_STRAT_BUCKET_100MS+1UL);
+  fd_repair_strat_set_t const * set = ctx->strat->buckets[ b ];
+  ulong                         idx = fd_repair_strat_set_const_iter_next( set, ctx->probe_cursor[ b ] );
+  if( fd_repair_strat_set_const_iter_done( idx ) ) idx = fd_repair_strat_set_const_iter_init( set );
+  if( fd_repair_strat_set_const_iter_done( idx ) ) return;
+  ctx->probe_cursor[ b ] = idx;
+
+  fd_repair_strat_peer_t * peer = ctx->strat->cur.peers+idx;
+  long                     now  = fd_clock_tile_now( ctx->clock );
+  if( peer->out_cnt || peer->ban_ts>now || now-peer->ping_ts<180L*1000000000L ) return;
+  peer->ping_ts = 0L;
+  ping_deque_push_tail( ctx->ping_deque, peer->id_key );
+}
+
 static inline void
 handle_replay( fd_repair_tile_t * ctx,
                ulong              sig,
@@ -712,6 +734,7 @@ handle_replay( fd_repair_tile_t * ctx,
     if( FD_UNLIKELY( root->slot<=ctx->repair->root ) ) return;
     fd_repair_root_advanced( ctx->repair, root->slot, fd_type_pun_const( &root->block_id ) );
     if( FD_UNLIKELY( ctx->catchup_slot>ctx->repair->root ) ) fd_repair_slot_catchup( ctx->repair, fd_ulong_min( ctx->catchup_slot+1UL, ctx->repair->root+ctx->repair->slot_max ) );
+    probe_idle_peer( ctx );
     break;
   }
   case REPLAY_SIG_SLOT_DEAD: {
