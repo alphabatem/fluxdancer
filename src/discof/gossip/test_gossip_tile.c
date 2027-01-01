@@ -368,6 +368,22 @@ test_snapshot_hashes( void ) {
   free( mem );
 }
 
+static void
+test_dense_message( uchar tag ) {
+  /* Ten empty EpochSlots values fit in one packet. */
+  uchar packet[ 44UL+10UL*117UL ] = {0};
+  packet[ 0 ]  = tag;
+  packet[ 36 ] = 10;
+  for( uchar i=0; i<10; i++ ) {
+    packet[ 44UL+117UL*i+64UL ] = FD_GOSSIP_VALUE_EPOCH_SLOTS;
+    packet[ 44UL+117UL*i+68UL ] = i;
+  }
+  fd_gossip_message_t msg[1];
+  FD_TEST( fd_gossip_message_deserialize( msg, packet, sizeof(packet) ) );
+  packet[ 36 ] = FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS+1UL;
+  FD_TEST( !fd_gossip_message_deserialize( msg, packet, sizeof(packet) ) );
+}
+
 int
 main( int     argc,
       char ** argv ) {
@@ -379,6 +395,8 @@ main( int     argc,
   test_wfs_state_transitions();
   test_wfs_stake_list();
   test_snapshot_hashes();
+  test_dense_message( FD_GOSSIP_MESSAGE_PUSH );
+  test_dense_message( FD_GOSSIP_MESSAGE_PULL_RESPONSE );
 
   FD_LOG_NOTICE(( "pass" ));
   fd_halt();

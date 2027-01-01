@@ -52,6 +52,9 @@
 
 #define FD_GOSSIP_MESSAGE_MAX_CRDS (17UL)
 
+/* Every decoded value also carries a 32-byte origin. */
+#define FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS (FD_GOSSIP_VALUE_MAX_SZ/(64UL+4UL+32UL))
+
 #define FD_GOSSIP_FAILED_NO_CONTACT_INFO (1)
 #define FD_GOSSIP_FAILED_WALLCLOCK       (2)
 #define FD_GOSSIP_FAILED_DUPLICATE       (3)
@@ -351,7 +354,7 @@ typedef struct fd_gossip_pull_request fd_gossip_pull_request_t;
 struct fd_gossip_pull_response {
   uchar from[ 32UL ];
   ulong values_len;
-  fd_gossip_value_t values[ FD_GOSSIP_MESSAGE_MAX_CRDS ];
+  fd_gossip_value_t values[ FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS ];
 };
 
 typedef struct fd_gossip_pull_response fd_gossip_pull_response_t;
@@ -359,7 +362,7 @@ typedef struct fd_gossip_pull_response fd_gossip_pull_response_t;
 struct fd_gossip_push {
   uchar from[ 32UL ];
   ulong values_len;
-  fd_gossip_value_t values[ FD_GOSSIP_MESSAGE_MAX_CRDS ];
+  fd_gossip_value_t values[ FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS ];
 };
 
 typedef struct fd_gossip_push fd_gossip_push_t;
