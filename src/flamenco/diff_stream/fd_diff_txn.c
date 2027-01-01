@@ -19,20 +19,21 @@ struct txn_view {
   fd_accdb_fork_id_t fork_id;
   fd_txn_out_t const * out;
   uchar mint[32], program[32];
-  int cached, decimals, has_token_program, prefetched[2];
+  int cached, decimals, has_token_program, prefetched;
   uchar skip_token[MAX_TX_ACCOUNT_LOCKS];
 };
 
 /* Overlap cold mint reads. Each balance still resolves its own visible version. */
 static void
-prefetch_mints( struct txn_view const * v, uchar const * mint, uchar const * program ) {
+prefetch_mints( struct txn_view const * v, uchar const * mint ) {
   fd_txn_out_t const * out=v->out;
   if( !out->accounts.is_setup ) return;
-  int extended=!memcmp( program, token_2022, 32 );
   for( ulong i=0; i<out->accounts.cnt; i++ ) {
     if( v->skip_token[i] || !out->accounts.account_acquired[i] ) continue;
     fd_acc_t const * a=out->accounts.account[i];
-    if( !a->prior_lamports || a->prior_data_len<165UL || memcmp( a->prior_owner, program, 32 ) ) continue;
+    if( !a->prior_lamports || a->prior_data_len<165UL ) continue;
+    int extended=!memcmp( a->prior_owner, token_2022, 32 );
+    if( !extended && memcmp( a->prior_owner, fd_solana_spl_token_id.uc, 32 ) ) continue;
     if( a->prior_data_len!=165UL && (!extended || a->prior_data_len==355UL || a->prior_data[165]!=2) ) continue;
     if( !memcmp( a->prior_data, mint, 32 ) || !memcmp( a->prior_data, fd_solana_spl_native_mint_id.uc, 32 ) ) continue;
     fd_accdb_readahead_prefix( v->rt->accdb, a->prior_data, extended ? 166UL : 82UL );
@@ -40,7 +41,7 @@ prefetch_mints( struct txn_view const * v, uchar const * mint, uchar const * pro
 }
 
 static int
-mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, int post, int closing, int extended ) {
+mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, int post, int debit, int extended ) {
   if( !memcmp( mint, fd_solana_spl_native_mint_id.uc, 32 ) ) return 9;
   uchar bytes[166], owner[32];
   uchar const * data=bytes;
@@ -58,15 +59,15 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
     mint_owner=current ? a->owner : a->prior_owner;
   } else {
     if( v->cached && !memcmp( mint, v->mint, 32 ) && !memcmp( program, v->program, 32 ) ) return v->decimals;
-    /* Start other mint reads before blocking on the first one in a bulk close. */
-    if( FD_UNLIKELY( closing && !v->cached && v->out->accounts.cnt>=16UL ) ) {
-      v->prefetched[extended]=1;
-      prefetch_mints( v, mint, program );
+    /* Overlap mint reads for bulk closures and excess lamport withdrawals. */
+    if( FD_UNLIKELY( debit && !v->cached && v->out->accounts.cnt>=16UL ) ) {
+      v->prefetched=1;
+      prefetch_mints( v, mint );
     }
     int src=fd_accdb_read_one_prefix( v->rt->accdb, v->fork_id, mint, &lamports, &exec, owner, bytes, sizeof(bytes), &len );
-    if( FD_UNLIKELY( !v->prefetched[extended] && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) {
-      v->prefetched[extended]=1;
-      prefetch_mints( v, mint, program );
+    if( FD_UNLIKELY( !v->prefetched && src==FD_ACCDB_READ_ONE_NOCACHE_DISK ) ) {
+      v->prefetched=1;
+      prefetch_mints( v, mint );
     }
   }
   int decimals=-1;
@@ -79,13 +80,13 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
 
 static int
 token_balance( fd_pb_encoder_t * p, uint tag, struct txn_view * v, ulong lamports,
-               uchar const * owner, uchar const * data, ulong len, int closing ) {
+               uchar const * owner, uchar const * data, ulong len, int debit ) {
   if( !lamports || len<165UL || len==355UL ) return 1;
   int extended=!memcmp( owner, token_2022, 32 );
   if( !extended && memcmp( owner, fd_solana_spl_token_id.uc, 32 ) ) return 1;
   if( (len!=165UL && (!extended || data[165]!=2)) || (data[108]!=1 && data[108]!=2) ||
       FD_LOAD( uint, data+72 )>1U || FD_LOAD( uint, data+109 )>1U || FD_LOAD( uint, data+129 )>1U ) return 1;
-  int decimals=mint_decimals( v, data, owner, tag==6, closing, extended );
+  int decimals=mint_decimals( v, data, owner, tag==6, debit, extended );
   return fd_pb_submsg_open( p, tag ) && fd_pb_push_bytes( p, 1, data, 32 ) &&
          fd_pb_push_bytes( p, 2, data+32, 32 ) && fd_pb_push_uint64( p, 3, FD_LOAD( ulong, data+64 ) ) &&
          (!extended || fd_pb_push_bool( p, 4, 1 )) && (decimals<0 || fd_pb_push_uint32( p, 5, (uint)decimals )) &&
@@ -111,7 +112,7 @@ account( fd_pb_encoder_t * p, struct txn_view * v, ulong i, ulong static_cnt ) {
       (out->accounts.is_writable[i] && !fd_pb_push_bool( p, 3, 1 )) ||
       (i>=static_cnt && !fd_pb_push_bytes( p, 4, key, 32 )) ) return 0;
   if( v->has_token_program && !v->skip_token[i] ) {
-    if( !token_balance( p, 5, v, a->prior_lamports, a->prior_owner, a->prior_data, a->prior_data_len, !balance ) ||
+    if( !token_balance( p, 5, v, a->prior_lamports, a->prior_owner, a->prior_data, a->prior_data_len, balance<a->prior_lamports ) ||
         !token_balance( p, 6, v, balance, written ? a->owner : a->prior_owner, written ? a->data : a->prior_data,
                         written ? a->data_len : a->prior_data_len, 0 ) ) return 0;
   }
