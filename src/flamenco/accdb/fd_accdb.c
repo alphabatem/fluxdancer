@@ -1174,16 +1174,18 @@ write_iov( fd_accdb_t *   accdb,
   }
 }
 
-/* read_full reads sz bytes at file offset off into buf.  preadv2, not
-   pread: callers such as exec tiles allow only preadv2 on the accounts fd. */
+/* Read sz required bytes and return the number of optional bytes read.
+   Exec tiles allow only preadv2 on the accounts fd. */
 
-static void
-read_full( fd_accdb_t * accdb,
+static ulong
+read_more( fd_accdb_t * accdb,
            ulong        off,
            void *       buf,
-           ulong        sz ) {
-  for( ulong done=0UL; done<sz; ) {
-    struct iovec iov = { .iov_base = (uchar *)buf+done, .iov_len = sz-done };
+           ulong        sz,
+           ulong        extra ) {
+  ulong done=0UL;
+  while( done<sz ) {
+    struct iovec iov = { .iov_base = (uchar *)buf+done, .iov_len = sz-done+extra };
     long before = fd_log_wallclock();
     long r      = preadv2( accdb->fd, &iov, 1, (long)( off+done ), 0 );
     if( FD_UNLIKELY( -1==r && ( errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK ) ) ) continue;
@@ -1195,6 +1197,12 @@ read_full( fd_accdb_t * accdb,
     accdb->metrics->bytes_read += (ulong)r;
     accdb->metrics->read_ops++;
   }
+  return done-sz;
+}
+
+static inline void
+read_full( fd_accdb_t * accdb, ulong off, void * buf, ulong sz ) {
+  (void)read_more( accdb, off, buf, sz, 0UL );
 }
 
 /* Data word and disk offset.  A version is bound to a line while its
@@ -1455,6 +1463,12 @@ loc_dirty_is( fd_accdb_t *  accdb,
   return !memcmp( accdb->acc_pool[ a ].key.pubkey, pubkey, 32UL );
 }
 
+struct loc_prefix {
+  fd_accdb_disk_meta_t hdr;
+  uchar data[ 256UL-sizeof(fd_accdb_disk_meta_t) ];
+  ulong sz;
+};
+
 /* loc_find_key looks pubkey up in L by record headers (a DIRTY slot, by
    its line's accmeta).  Returns its slot and sets *_w to the word it
    matched and, unless DIRTY, *hdr to the record's header; NULL if
@@ -1465,7 +1479,8 @@ loc_find_key( fd_accdb_t *           accdb,
               fd_accdb_loc_key_t     key,
               uchar const *          pubkey,
               ulong *                _w,
-              fd_accdb_disk_meta_t * hdr ) {
+              fd_accdb_disk_meta_t * hdr,
+              struct loc_prefix *    prefix ) {
   fd_accdb_loc_iter_t it[1];
   for( ulong * slot=fd_accdb_loc_iter_init( accdb->loc, key, it ); slot; slot=fd_accdb_loc_iter_next( accdb->loc, it ) ) {
     ulong w = FD_VOLATILE_CONST( *slot );
@@ -1473,7 +1488,15 @@ loc_find_key( fd_accdb_t *           accdb,
     if( fd_accdb_loc_slot_dirty( w ) ) {
       if( !loc_dirty_is( accdb, w, pubkey ) ) continue;
     } else {
-      read_full( accdb, fd_accdb_loc_slot_off( w ), hdr, sizeof(fd_accdb_disk_meta_t) );
+      ulong off = fd_accdb_loc_slot_off( w );
+      /* Keep speculative bytes on the header page and in private scratch. */
+      if( prefix && (off & 4095UL)+sizeof(*hdr)+prefix->sz<=4096UL ) {
+        prefix->sz = read_more( accdb, off, prefix, sizeof(*hdr), prefix->sz );
+        *hdr = prefix->hdr;
+      } else {
+        if( prefix ) prefix->sz = 0UL;
+        read_full( accdb, off, hdr, sizeof(*hdr) );
+      }
       if( FD_UNLIKELY( memcmp( hdr->pubkey, pubkey, 32UL ) ) ) { FD_ATOMIC_FETCH_AND_ADD( &accdb->shmem->shmetrics->loc_false_match, 1UL ); continue; }
     }
     *_w = w;
@@ -1554,7 +1577,7 @@ loc_lookup( fd_accdb_t *               accdb,
   }
   ulong w;
   fd_accdb_disk_meta_t hdr;
-  ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr );
+  ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr, NULL );
   if( slot && !old_m && !fd_accdb_loc_slot_dirty( w ) ) {
     *free_off = fd_accdb_loc_slot_off( w );
     *free_sz  = rec_sz( hdr.size );
@@ -1663,7 +1686,8 @@ find_visible( fd_accdb_t *           accdb,
               uchar const *          pubkey,
               fd_accdb_disk_meta_t * hdr,
               ulong *                loc_off,
-              int                    warm ) {
+              int                    warm,
+              struct loc_prefix *    prefix ) {
   fd_accdb_fork_t const * fork    = &accdb->fork_pool[ fork_id.val ];
   uint                    map_idx = (uint)( fd_hash32( pubkey, accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
   *loc_off = ULONG_MAX;
@@ -1673,7 +1697,7 @@ find_visible( fd_accdb_t *           accdb,
     uint acc = r_walk( accdb, fork, fork_id.val, root_generation, pubkey, map_idx );
     if( FD_LIKELY( acc!=UINT_MAX || !loc_on( accdb ) ) ) return acc;
     ulong w;
-    ulong * slot = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, hdr );
+    ulong * slot = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, hdr, prefix );
     if( !slot ) return UINT_MAX;
     if( FD_LIKELY( !fd_accdb_loc_slot_dirty( w ) ) ) {
       *loc_off = fd_accdb_loc_slot_off( w );
@@ -1857,7 +1881,7 @@ loc_acquire( fd_accdb_t *            accdb,
     if( acc!=UINT_MAX ) return acc;
     ulong w;
     fd_accdb_disk_meta_t hdr;
-    ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr );
+    ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr, NULL );
     if( !slot ) return UINT_MAX;
     if( FD_LIKELY( !( w & ( FD_ACCDB_LOC_BUSY_BIT|FD_ACCDB_LOC_DIRTY_BIT ) ) ) ) {
       /* Start the rest of a large record's data now: phase 5 reads it
@@ -3701,7 +3725,7 @@ commit_root_loc( fd_accdb_t *               accdb,
        overwrite */
     ulong w;
     fd_accdb_disk_meta_t hdr;
-    slot = loc_find_key( accdb, key, m->key.pubkey, &w, &hdr );
+    slot = loc_find_key( accdb, key, m->key.pubkey, &w, &hdr, NULL );
   } else {
     fd_accdb_accmeta_t const * old_m = NULL;
     for( uint a=FD_VOLATILE_CONST( accdb->acc_map[ map_idx ] ); a!=UINT_MAX; a=FD_VOLATILE_CONST( accdb->acc_pool[ a ].map.next ) ) {
@@ -3955,7 +3979,9 @@ fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
      it: read-only joins use this too). */
   fd_accdb_disk_meta_t hdr;
   ulong                loc_off;
-  uint                 acc_idx = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, 0 );
+  struct loc_prefix    prefix;
+  prefix.sz = out_data && cap<=sizeof(prefix.data) ? cap : 0UL;
+  uint acc_idx = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, 0, prefix.sz ? &prefix : NULL );
   fd_accdb_accmeta_t const * accmeta = acc_idx!=UINT_MAX ? &accdb->acc_pool[ acc_idx ] : NULL;
 
   int result = FD_ACCDB_READ_ONE_NOCACHE_MISS;
@@ -3967,7 +3993,9 @@ fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
       accdb->metrics->accounts_acquired_per_class [ fd_accdb_cache_class( data_len ) ]++;
       accdb->metrics->accounts_not_found_per_class[ fd_accdb_cache_class( data_len ) ]++;
       fd_memcpy( out_owner, hdr.owner, 32UL );
-      if( out_data && data_len ) read_full( accdb, loc_off+sizeof(fd_accdb_disk_meta_t), out_data, fd_ulong_min( cap, data_len ) );
+      ulong n = out_data ? fd_ulong_min( cap, data_len ) : 0UL;
+      if( n && n<=prefix.sz ) fd_memcpy( out_data, prefix.data, n );
+      else if( n ) read_full( accdb, loc_off+sizeof(hdr), out_data, n );
       *out_lamports   = hdr.lamports;
       *out_executable = FD_ACCDB_SIZE_EXEC( hdr.size );
       *out_data_len   = data_len;
@@ -4068,7 +4096,7 @@ visible_meta( fd_accdb_t *       accdb,
               int                warm ) {
   fd_accdb_disk_meta_t hdr;
   ulong                loc_off;
-  uint                 acc = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, warm );
+  uint                 acc = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, warm, NULL );
   if( FD_LIKELY( acc!=UINT_MAX ) ) {
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc ];
     *lamports = FD_VOLATILE_CONST( m->lamports );
@@ -4577,7 +4605,7 @@ snapshot_incr_loc( fd_accdb_t *  accdb,
                    uint *        rec_size ) {
   ulong w;
   fd_accdb_disk_meta_t hdr;
-  ulong * s = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, &hdr );
+  ulong * s = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, &hdr, NULL );
   if( !s ) return 0;
   FD_TEST( !fd_accdb_loc_slot_dirty( w ) );   /* nothing commits during a load */
   *slot_idx     = fd_accdb_loc_slot_idx( accdb->loc, s );

@@ -331,6 +331,13 @@ test_snapshot( void ) {
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead_prefix( accdb, key, 82UL );
   FD_TEST( fd_accdb_shmetrics( accdb )->loc_readaheads>reads && !g_shmem->acc_live );
+  ulong ops = fd_accdb_metrics( accdb )->read_ops;
+  uchar prefix[166], owner[32];
+  memset( prefix, 0xA5, sizeof(prefix) );
+  ulong lam, dl; int ex;
+  FD_TEST( fd_accdb_read_one_prefix( accdb, root, key, &lam, &ex, owner, prefix, sizeof(prefix), &dl )==FD_ACCDB_READ_ONE_NOCACHE_DISK );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==ops+1UL && dl==val_len( 4UL, ver[4] ) && dl<sizeof(prefix) );
+  for( ulong i=0UL; i<sizeof(prefix); i++ ) FD_TEST( prefix[i]==( i<dl ? val_byte( 4UL, ver[4], i ) : 0xA5 ) );
   check_acct( accdb, root, 4UL, ver[4] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );
