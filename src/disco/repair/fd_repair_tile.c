@@ -1148,7 +1148,7 @@ after_credit( fd_repair_tile_t *  ctx,
     if( FD_UNLIKELY( !treap ) ) break;
     fd_repair_blk_t * blk = fd_repair_treap_fwd_iter_ele( fd_repair_treap_fwd_iter_init( treap, repair->blk_pool ), repair->blk_pool );
     /* Leave room for near parents.  Keep probing even if delivery stalls. */
-    if( FD_UNLIKELY( !ctx->staked && treap==repair->eager_treap && ctx->catchup_slot>=repair->root+repair->slot_max &&
+    if( FD_UNLIKELY( !ctx->staked && treap==repair->eager_treap && ctx->catchup_slot>=repair->root+64UL &&
                      timeout_prq_cnt( ctx->eager_prq )>=512UL && !blk->wait_fec_cnt && blk->cmpl_fec_cnt>blk->buff_fec_cnt &&
                      blk->parent_slot!=ULONG_MAX && blk->parent_slot>=fd_ulong_max( repair->root, ctx->metrics->slot_highest_repaired )+32UL ) ) {
       if( now<ctx->next_catchup_ns ) break;
