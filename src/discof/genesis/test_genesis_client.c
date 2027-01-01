@@ -96,7 +96,8 @@ static fd_genesis_client_t * client;
 static void
 client_init( int * fds,
              ulong peer_cnt ) {
-  FD_TEST( client==fd_genesis_client_join( fd_genesis_client_new( client ) ) );
+  client = aligned_alloc( fd_genesis_client_align(), fd_genesis_client_footprint( peer_cnt ) );
+  FD_TEST( client && client==fd_genesis_client_join( fd_genesis_client_new( client, peer_cnt ) ) );
 
   fd_memset( parse_state, 0, sizeof(parse_state) );
 
@@ -144,6 +145,7 @@ client_fini( int * fds,
     if( -1!=fds[ i ] ) FD_TEST( !close( fds[ i ] ) );
   }
   FD_TEST( !close( client->epoll_fd ) );
+  free( client );
 }
 
 static void
@@ -345,17 +347,17 @@ test_peers( uchar const * response,
 
 static void
 test_timeout( void ) {
-  int fds[ 2 ];
-  client_init( fds, 2UL );
+  int fds[ PEER_MAX ];
+  client_init( fds, PEER_MAX );
   client->start_time_nanos = fd_log_wallclock()-21L*1000L*1000L*1000L;
 
   uchar *       buffer;
   ulong         buffer_sz;
   fd_ip4_port_t peer = {0};
   FD_TEST( -1==poll_once( &peer, &buffer, &buffer_sz ) );
-  for( ulong i=0UL; i<2UL; i++ ) FD_TEST( -1==client->pollfds[ i ].fd );
+  for( ulong i=0UL; i<PEER_MAX; i++ ) FD_TEST( -1==client->pollfds[ i ].fd );
 
-  client_fini( fds, 2UL );
+  client_fini( fds, PEER_MAX );
 }
 
 int
@@ -363,8 +365,9 @@ main( int     argc,
       char ** argv ) {
   fd_boot( &argc, &argv );
 
-  client = aligned_alloc( fd_genesis_client_align(), fd_genesis_client_footprint() );
-  FD_TEST( client );
+  FD_TEST( fd_genesis_client_footprint( 0UL )==sizeof(fd_genesis_client_t) );
+  FD_TEST( fd_genesis_client_footprint( 5UL )==sizeof(fd_genesis_client_t)+5UL*sizeof(fd_genesis_client_peer_t) );
+  FD_TEST( !fd_genesis_client_footprint( PEER_MAX+1UL ) );
 
   static uchar response[ 64UL*1024UL ];
   ulong body_sz = 32UL*1024UL;
@@ -413,8 +416,6 @@ main( int     argc,
   test_reject( "HTTP/1.1 200 OK\r\nContent-Length: 10485761\r\n\r\n",  4UL ); /* larger than the response buffer */
   test_reject( "not a http response at all\r\n\r\n",                  1UL );
   test_reject( "HTTP/1.1 600 Nonsense\r\n\r\n",                       1UL );
-
-  free( client );
 
   FD_LOG_NOTICE(( "pass" ));
   fd_halt();

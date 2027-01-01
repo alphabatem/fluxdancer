@@ -20,12 +20,14 @@ fd_genesis_client_align( void ) {
 }
 
 FD_FN_CONST ulong
-fd_genesis_client_footprint( void ) {
-  return sizeof(fd_genesis_client_t);
+fd_genesis_client_footprint( ulong peer_max ) {
+  if( peer_max>FD_TOPO_GOSSIP_ENTRYPOINTS_MAX ) return 0UL;
+  return sizeof(fd_genesis_client_t) + peer_max*sizeof(fd_genesis_client_peer_t);
 }
 
 void *
-fd_genesis_client_new( void * shmem ) {
+fd_genesis_client_new( void * shmem, ulong peer_max ) {
+  if( FD_UNLIKELY( !fd_genesis_client_footprint( peer_max ) ) ) return NULL;
   fd_genesis_client_t * gen = (fd_genesis_client_t *)shmem;
 
   if( FD_UNLIKELY( !shmem ) ) {
@@ -38,6 +40,7 @@ fd_genesis_client_new( void * shmem ) {
     return NULL;
   }
 
+  gen->peer_max = peer_max;
   FD_COMPILER_MFENCE();
   FD_VOLATILE( gen->magic ) = FD_GENESIS_CLIENT_MAGIC;
   FD_COMPILER_MFENCE();
@@ -72,7 +75,7 @@ fd_genesis_client_init( fd_genesis_client_t * client,
                         fd_ip4_port_t const * servers,
                         ulong                 servers_len,
                         int                   epoll_fd ) {
-  FD_TEST( servers_len<=FD_TOPO_GOSSIP_ENTRYPOINTS_MAX );
+  FD_TEST( servers_len<=client->peer_max );
   FD_TEST( epoll_fd!=-1 );
 
   client->epoll_fd = epoll_fd;
@@ -295,7 +298,7 @@ fd_genesis_client_poll( fd_genesis_client_t * client,
   else if( FD_UNLIKELY( -1==nfds && errno==EINTR ) ) return 1;
   else if( FD_UNLIKELY( -1==nfds ) ) FD_LOG_ERR(( "poll() failed (%i-%s)", errno, strerror( errno ) ));
 
-  for( ulong i=0UL; i<FD_TOPO_GOSSIP_ENTRYPOINTS_MAX; i++ ) {
+  for( ulong i=0UL; i<client->peer_cnt; i++ ) {
     if( FD_UNLIKELY( -1==client->pollfds[ i ].fd ) ) continue;
 
     if( FD_LIKELY( client->pollfds[ i ].revents & POLLOUT ) ) {
