@@ -2964,6 +2964,15 @@ fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
   accdb->compaction_interval = ticks;
 }
 
+long
+fd_accdb_compaction_deadline( fd_accdb_t const * accdb ) {
+  if( FD_LIKELY( !accdb->compaction_dense ) ) return LONG_MAX;
+  fd_accdb_shmem_metrics_t const * m = accdb->shmem->shmetrics;
+  if( FD_VOLATILE_CONST( m->compactions_requested )-m->compactions_completed!=3UL ) return LONG_MAX;
+  long deadline = accdb->compaction_ticks + fd_accdb_spare_delay( accdb->compaction_interval, 1 );
+  return deadline>fd_tickcount() ? deadline : LONG_MAX;
+}
+
 /* background_compact relocates batches of records from src_layer
    into the next colder tier (or the same tier for the deepest layer)
    and reclaims retired partitions.  Sets *charge_busy if work is done.

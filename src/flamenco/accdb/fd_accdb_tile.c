@@ -130,9 +130,10 @@ before_credit( fd_accdb_tile_ctx_t * ctx,
 
 static inline long
 next_deadline( fd_accdb_tile_ctx_t * ctx ) {
+  long due  = fd_accdb_compaction_deadline( ctx->accdb );
   long wait = fd_accdb_claim_wait_ns( ctx->accdb );
-  if( FD_LIKELY( wait==LONG_MAX ) ) return LONG_MAX;
-  return fd_tickcount() + (long)( (double)wait * fd_tempo_tick_per_ns( NULL ) );
+  if( FD_LIKELY( wait==LONG_MAX ) ) return due;
+  return fd_long_min( due, fd_tickcount() + (long)( (double)wait * fd_tempo_tick_per_ns( NULL ) ) );
 }
 
 static inline int

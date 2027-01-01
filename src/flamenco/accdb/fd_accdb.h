@@ -786,11 +786,16 @@ fd_accdb_background( fd_accdb_t * accdb,
 void
 fd_accdb_note_reward_partition( fd_accdb_t * accdb );
 
-/* With three pending, use a quarter interval during rewards or an eighth with a spare.
+/* With three pending, use a quarter interval during rewards, or with a
+   spare an eighth for normal batches and a sixteenth for dense ones.
    Deeper queues use an eighth during rewards and otherwise bypass pacing. */
 void
 fd_accdb_set_compaction_interval( fd_accdb_t * accdb,
                                   long         ticks );
+
+/* Wake hint in ticks.  The compactor rechecks pacing after wakeup. */
+long
+fd_accdb_compaction_deadline( fd_accdb_t const * accdb );
 
 /* Optional per-join backoff while another worker loads a large cache line. */
 typedef void (*fd_accdb_load_wait_fn)( double tick_per_ns );
