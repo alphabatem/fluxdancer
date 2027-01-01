@@ -20,6 +20,11 @@ main( int     argc,
   FD_TEST( class_cnt[0]>=49608UL && class_cnt[1]>=74000UL );
   FD_TEST( class_cnt[6]>=672UL && class_cnt[7]>=322UL );
 
+  ulong claims[ FD_ACCDB_CACHE_CLASS_CNT ];
+  FD_TEST( fd_accdb_cache_class_cnt( (4UL<<30)+FD_ACCDB_CLAIM_CACHE_EXTRA, FD_ACCDB_CACHE_MIN_RESERVED_TXN, claims ) );
+  FD_TEST( claims[0]>=class_cnt[0]+FD_ACCDB_CLAIM_CACHE_EXTRA/fd_accdb_cache_slot_sz[0] );
+  for( ulong c=1UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) FD_TEST( claims[c]==class_cnt[c] );
+
   /* Test a range of cache sizes. */
 
   static const ulong test_gb[] = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048 };

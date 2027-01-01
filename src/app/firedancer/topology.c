@@ -1362,11 +1362,16 @@ fd_topo_initialize( config_t * config ) {
   /* Snapin and genesi are mutually exclusive accdb writers. */
   ulong accdb_joiners = 3UL+execle_tile_cnt+execrp_tile_cnt+resolv_tile_cnt
                       + fd_ulong_if( snapshots_enabled, snapin_tile_cnt, 1UL );
+  ulong cache_footprint = config->firedancer.accounts.cache_size_gib*(1UL<<30UL);
   if( diff_only && config->tiles.bundle.tip_distribution_program_addr[0] ) {
     uchar program[32];
     if( !fd_base58_decode_32( config->tiles.bundle.tip_distribution_program_addr, program ) )
       FD_LOG_ERR(( "Invalid [tiles.bundle.tip_distribution_program_addr]" ));
     FD_TEST( fd_pod_insert_buf( topo->props, "claim_program", program, sizeof(program) ) );
+    /* Five genesis peers leave eleven 10 MiB response buffers unused. */
+    if( snapshots_enabled && config->gossip.entrypoints_cnt<=5UL && cache_footprint==(4UL<<30) &&
+        config->firedancer.accounts.index_cache_size_gib==1UL && !config->tiles.bundle.enabled )
+      cache_footprint += FD_ACCDB_CLAIM_CACHE_EXTRA;
   }
   ulong partition_sz = config->development.accdb.partition_size_gib*(1UL<<30UL);
   fd_topo_obj_t * accdb_obj = setup_topo_accdb( topo, "accdb_data",
@@ -1376,7 +1381,7 @@ fd_topo_initialize( config_t * config ) {
       FD_RUNTIME_MAX_ACC_WRITES_PER_SLOT,
       8192UL,
       partition_sz,
-      config->firedancer.accounts.cache_size_gib*(1UL<<30UL),
+      cache_footprint,
       config->tiles.bundle.enabled,
       accdb_joiners,
       snapmk_enabled ? config->firedancer.snapshots.max_incremental_snapshot_accounts : 0UL );
