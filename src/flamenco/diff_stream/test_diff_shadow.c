@@ -256,7 +256,7 @@ main( int argc, char ** argv ) {
   data[sz-1UL] = 1;
   ulong head = read_word( 256UL );
   fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
-  uchar record[9000];
+  uchar record[4096];
   ulong len = read_word( 256UL )-head;
   FD_TEST( len>152UL && len<=sizeof(record) );
   FD_TEST( pread( fd, record, len, (off_t)(4096UL+head) )==(long)len && record[4]==FD_DIFF_PATCH );

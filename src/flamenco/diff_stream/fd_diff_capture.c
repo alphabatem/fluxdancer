@@ -53,7 +53,10 @@ select_payload( struct fd_diff_capture * cap, struct fd_diff_write * w, fd_acc_t
       ulong sz = fd_ulong_min( step, acc->data_len-i );
       if( !memcmp( acc->prior_data+i, acc->data+i, sz ) ) continue;
       if( (ulong)n*step>=acc->data_len/2UL ) return;
-      cap->runs[n++] = (fd_diff_update_t){ (uint)i, (uint)sz, acc->data+i };
+      ulong lo=i, hi=i+sz;
+      while( hi-lo>512UL && !memcmp( acc->prior_data+lo, acc->data+lo, 512UL ) ) lo += 512UL;
+      while( hi-lo>512UL && !memcmp( acc->prior_data+hi-512UL, acc->data+hi-512UL, 512UL ) ) hi -= 512UL;
+      cap->runs[n++] = (fd_diff_update_t){ (uint)lo, (uint)(hi-lo), acc->data+lo };
     }
   }
   if( n<0 || (!n && w->base_version==FD_DIFF_PREIMAGE_BASE && acc->data_len<=32UL) ) return;
