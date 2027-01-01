@@ -706,15 +706,18 @@ handle_votor( fd_repair_tile_t * ctx,
 static void
 probe_idle_peer( fd_repair_tile_t * ctx ) {
   ulong roots = ctx->metrics->replay_root_advanced;
-  if( ctx->staked || roots%2UL || !ping_deque_empty( ctx->ping_deque ) ) return;
+  if( ctx->staked || !ping_deque_empty( ctx->ping_deque ) ) return;
   if( ctx->catchup_slot>ctx->metrics->slot_highest_repaired ) return;
 
-  ulong                         b   = (roots/2UL) % (FD_REPAIR_STRAT_BUCKET_100MS+1UL);
+  /* On alternate roots, warm the next unmeasured peer before its first repair. */
+  int   explore = !!(roots%2UL);
+  ulong b       = explore ? FD_REPAIR_STRAT_BUCKET_UNMEASURED : (roots/2UL) % (FD_REPAIR_STRAT_BUCKET_100MS+1UL);
+  ulong cursor  = explore ? ctx->strat->cursor[ b ] : ctx->probe_cursor[ b ];
   fd_repair_strat_set_t const * set = ctx->strat->buckets[ b ];
-  ulong                         idx = fd_repair_strat_set_const_iter_next( set, ctx->probe_cursor[ b ] );
+  ulong                         idx = fd_repair_strat_set_const_iter_next( set, cursor );
   if( fd_repair_strat_set_const_iter_done( idx ) ) idx = fd_repair_strat_set_const_iter_init( set );
   if( fd_repair_strat_set_const_iter_done( idx ) ) return;
-  ctx->probe_cursor[ b ] = idx;
+  if( !explore ) ctx->probe_cursor[ b ] = idx;
 
   fd_repair_strat_peer_t * peer = ctx->strat->cur.peers+idx;
   long                     now  = fd_clock_tile_now( ctx->clock );
