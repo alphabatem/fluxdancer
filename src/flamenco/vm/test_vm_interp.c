@@ -365,7 +365,23 @@ test_dispatch_reuse( fd_exec_instr_ctx_t * instr_ctx ) {
   ulong text[512];
   uint idx = (uint)( fd_ulong_hash( (ulong)text ) % FD_VM_DISPATCH_CNT );
   struct fd_vm_dispatch_entry * parent = cache.entry + (idx^1U);
-  for( ulong i=1UL; i<511UL; i++ ) text[i] = fd_vm_instr( FD_SBPF_OP_ADD64_IMM, 0UL, 0UL, 0, 0U );
+  text[ 1] = fd_vm_instr( FD_SBPF_OP_MOV64_REG,  1UL,  0UL,   0, 0U );
+  text[ 2] = fd_vm_instr( FD_SBPF_OP_ADD64_IMM,  1UL,  0UL,   0, 1U );
+  text[ 3] = fd_vm_instr( FD_SBPF_OP_MOV64_REG,  2UL,  1UL,   0, 0U );
+  text[ 4] = fd_vm_instr( FD_SBPF_OP_MOV64_REG,  3UL,  2UL,   0, 0U );
+  text[ 5] = fd_vm_instr( FD_SBPF_OP_MOV64_REG,  4UL,  3UL,   0, 0U );
+  text[ 6] = fd_vm_instr( FD_SBPF_OP_MOV64_IMM,  1UL,  0UL,   0, 7U );
+  text[ 7] = fd_vm_instr( FD_SBPF_OP_MOV64_IMM,  2UL,  0UL,   0, 5U );
+  text[ 8] = fd_vm_instr( FD_SBPF_OP_MOV64_REG,  6UL,  2UL,   0, 0U );
+  text[ 9] = fd_vm_instr( FD_SBPF_OP_STXDW,     10UL,  4UL,  -8, 0U );
+  text[10] = fd_vm_instr( FD_SBPF_OP_STXDW,     10UL,  6UL, -16, 0U );
+  text[11] = fd_vm_instr( FD_SBPF_OP_LDXDW,      2UL, 10UL,  -8, 0U );
+  text[12] = fd_vm_instr( FD_SBPF_OP_LDXDW,      3UL, 10UL, -16, 0U );
+  text[13] = fd_vm_instr( FD_SBPF_OP_LDXDW,      5UL, 10UL, -16, 0U );
+  text[14] = fd_vm_instr( FD_SBPF_OP_STXDW,     10UL,  5UL,  -8, 0U );
+  text[15] = fd_vm_instr( FD_SBPF_OP_STXDW,     10UL,  2UL, -16, 0U );
+  text[16] = fd_vm_instr( FD_SBPF_OP_LDXDW,      4UL, 10UL, -16, 0U );
+  for( ulong i=17UL; i<511UL; i++ ) text[i] = fd_vm_instr( FD_SBPF_OP_ADD64_IMM, 0UL, 0UL, 0, 0U );
   text[511] = fd_vm_instr( FD_SBPF_OP_EXIT, 0UL, 0UL, 0, 0U );
   for( uint gen=0U; gen<12U; gen++ ) {
     text[0] = fd_vm_instr( gen&1U ? FD_SBPF_OP_ADD64_IMM : FD_SBPF_OP_MOV64_IMM, 0UL, 0UL, 0, 3U );
@@ -380,6 +396,7 @@ test_dispatch_reuse( fd_exec_instr_ctx_t * instr_ctx ) {
                            fd_sha256_join( fd_sha256_new( sha ) ), NULL, 0U, NULL, 0, 0, reg ) );
       FD_TEST( fd_vm_exec_cached( vm, &cache, gen )==FD_VM_SUCCESS );
       FD_TEST( vm->reg[0]==(gen&1U ? 8UL : 3UL) && vm->ic==512UL && !vm->cu );
+      FD_TEST( vm->reg[1]==7UL && vm->reg[3]==5UL && vm->reg[4]==vm->reg[0]+1UL && vm->reg[5]==5UL );
       if( parent->active ) {
         FD_TEST( parent->end==512U && !cache.entry[idx].end );
         parent->active = 0U;

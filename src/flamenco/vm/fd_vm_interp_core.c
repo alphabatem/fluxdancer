@@ -31,7 +31,24 @@
 
 # ifdef FD_VM_INTERP_CACHED
   if( FD_UNLIKELY( !target[0] ) ) {
-    for( ulong i=0UL; i<vm->text_cnt; i++ ) target[i] = version_interp_jump_table[ (uchar)text[i] ];
+    /* Keep every entry point. Only the first opcode dispatches straight to the second. */
+    if( !FD_VM_SBPF_MOVE_MEMORY_IX_CLASSES( vm->sbpf_version ) ) {
+      static uchar const offset[65536] = {
+        [0xbf07] = 256-0xbf, [0x797b] = 257-0x79, [0x7b79] = 258-0x7b, [0x7979] = 259-0x79,
+        [0x7b7b] = 260-0x7b, [0xbfbf] = 261-0xbf, [0xb7bf] = 262-0xb7, [0xbfb7] = 263-0xbf
+      };
+      void const * pair[264];
+      fd_memcpy( pair, version_interp_jump_table, 256*sizeof(void *) );
+      pair[256] = &&interp_pbf07; pair[257] = &&interp_p797b; pair[258] = &&interp_p7b79; pair[259] = &&interp_p7979;
+      pair[260] = &&interp_p7b7b; pair[261] = &&interp_pbfbf; pair[262] = &&interp_pb7bf; pair[263] = &&interp_pbfb7;
+      for( ulong i=0UL; i+1UL<vm->text_cnt; i++ ) {
+        uint op = (uchar)text[i];
+        target[i] = pair[ op+offset[ (op<<8) | (uchar)text[i+1UL] ] ];
+      }
+      target[vm->text_cnt-1UL] = version_interp_jump_table[ (uchar)text[vm->text_cnt-1UL] ];
+    } else {
+      for( ulong i=0UL; i<vm->text_cnt; i++ ) target[i] = version_interp_jump_table[ (uchar)text[i] ];
+    }
   }
 # define INTERP_TARGET target[ pc ]
 # else
@@ -500,6 +517,29 @@ interp_exec:
   INTERP_JMP( 0xbd,     REG_DST<=REG_SRC                                                    ); /* JLE_REG        */
   INTERP_ALU( 0xbe,     *_d = (ulong)(( (int128)(long)*_d * (int128)(long)REG_SRC ) >> 64)  ); /* SHMUL64_REG    */
   INTERP_ALU( 0xbf,     *_d = REG_SRC                                                       ); /* MOV64_REG      */
+# ifdef FD_VM_INTERP_CACHED
+# define INTERP_PAIR(next)                                              \
+    pc++;                                                              \
+    if( FD_UNLIKELY( pc>=block_text_limit ) ) goto sigtext_or_sigcost;  \
+    instr = text[ pc ];                                                \
+    goto interp_##next
+
+  INTERP_INSTR_BEGIN(pbf07) { REG_DST = REG_SRC;  INTERP_PAIR(0x07); }
+# undef INTERP_MEM_END
+# define INTERP_MEM_END(opcode,sz) INTERP_PAIR(0x9f)
+  INTERP_LD(     p797b, sizeof(ulong), fd_vm_mem_ld_8 );
+  INTERP_ST_REG( p7b7b, sizeof(ulong), fd_vm_mem_st_8, ulong );
+# undef INTERP_MEM_END
+# define INTERP_MEM_END(opcode,sz) INTERP_PAIR(0x9c)
+  INTERP_ST_REG( p7b79, sizeof(ulong), fd_vm_mem_st_8, ulong );
+  INTERP_LD(     p7979, sizeof(ulong), fd_vm_mem_ld_8 );
+# undef INTERP_MEM_END
+# define INTERP_MEM_END(opcode,sz) INTERP_INSTR_END
+  INTERP_INSTR_BEGIN(pbfbf) { REG_DST = REG_SRC;  INTERP_PAIR(0xbf); }
+  INTERP_INSTR_BEGIN(pb7bf) { REG_DST = INS_SIMM; INTERP_PAIR(0xbf); }
+  INTERP_INSTR_BEGIN(pbfb7) { REG_DST = REG_SRC;  INTERP_PAIR(0xb7); }
+# undef INTERP_PAIR
+# endif
 
   /* 0xc0 - 0xcf ******************************************************/
 
