@@ -86,6 +86,20 @@ main( int argc, char ** argv ) {
   fd_pb_inbuf_t r={encoded,encoded+n};
   FD_TEST( number(r,15)==1 && !field(r,6,NULL).cur && !field(r,7,NULL).cur );
   FD_TEST( !fd_diff_txn_encode( encoded, 1, mini->runtime, bank, &in, &out ) );
+
+  out.err.is_fees_only=0; out.accounts.is_writable[2]=1;
+  uchar prior[166]={0};
+  prior[44]=7; prior[45]=1; prior[165]=1; mint_data[44]=9;
+  mint.prior_data=prior; mint.prior_data_len=sizeof(prior); mint.prior_lamports=1;
+  memcpy( mint.prior_owner, mint.owner, 32 );
+  out.accounts.keys[2].uc[0]=1; out.accounts.cnt=3; out.accounts.account[2]=&mint; out.accounts.account_acquired[2]=1;
+  for( int written=0; written<=1; written++ ) {
+    if( written ) memset( &out.err, 0, sizeof(out.err) );
+    mint.commit=written;
+    ulong sz=fd_diff_txn_encode( encoded, sizeof(encoded), mini->runtime, bank, &in, &out );
+    fd_pb_inbuf_t msg={encoded,encoded+sz}, token=field(msg,5,NULL);
+    FD_TEST( number(field(token,5,NULL),5)==7 && number(field(token,6,NULL),5)==(written ? 9UL : 7UL) );
+  }
   fd_svm_test_halt( mini );
   return 0;
 }

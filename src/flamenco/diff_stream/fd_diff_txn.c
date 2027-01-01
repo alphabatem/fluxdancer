@@ -43,6 +43,7 @@ prefetch_mints( struct txn_view const * v, uchar const * mint ) {
 static int
 mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, int post, int debit, int extended ) {
   if( !memcmp( mint, fd_solana_spl_native_mint_id.uc, 32 ) ) return 9;
+  if( v->cached && !memcmp( mint, v->mint, 32 ) && !memcmp( program, v->program, 32 ) ) return v->decimals;
   uchar bytes[166], owner[32];
   uchar const * data=bytes;
   uchar const * mint_owner=owner;
@@ -58,7 +59,6 @@ mint_decimals( struct txn_view * v, uchar const * mint, uchar const * program, i
     lamports=current ? a->lamports : a->prior_lamports;
     mint_owner=current ? a->owner : a->prior_owner;
   } else {
-    if( v->cached && !memcmp( mint, v->mint, 32 ) && !memcmp( program, v->program, 32 ) ) return v->decimals;
     /* Overlap mint reads for bulk closures and excess lamport withdrawals. */
     if( FD_UNLIKELY( debit && !v->cached && v->out->accounts.cnt>=16UL ) ) {
       v->prefetched=1;
