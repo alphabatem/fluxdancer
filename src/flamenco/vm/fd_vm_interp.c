@@ -53,23 +53,36 @@ fd_vm_exec_cached( fd_vm_t *               vm,
                    vm->text_cnt<512UL || vm->text_cnt>FD_VM_DISPATCH_TEXT_MAX ) )
     return fd_vm_exec( vm );
 
-  for( uint i=0U; i<FD_VM_DISPATCH_CNT; i++ ) {
-    struct fd_vm_dispatch_entry * e = &cache->entry[i];
-    if( e->text!=vm->text || e->generation!=generation ) continue;
-    e->active++;
-    int result = exec_prepared( vm, cache->target[i] );
-    e->active--;
-    return result;
+  uint idx = (uint)( fd_ulong_hash( (ulong)vm->text ) % FD_VM_DISPATCH_CNT );
+  struct fd_vm_dispatch_entry * e = cache->entry + idx;
+  if( e->text!=vm->text || e->generation!=generation ) {
+    if( e->active ) return fd_vm_exec_notrace( vm );
+    e->text       = vm->text;
+    e->generation = generation;
+    e->end        = 0U;
+    e->work       = 0UL;
   }
 
-  int err = fd_vm_exec_notrace( vm );
-  /* Prepare only on reuse of a long path. */
-  if( vm->ic < vm->text_cnt/2UL ) return err;
-  uint idx = cache->next++ % FD_VM_DISPATCH_CNT;
-  struct fd_vm_dispatch_entry * e = &cache->entry[idx];
-  if( e->active ) return err; /* CPI parent */
-  e->text       = vm->text;
-  e->generation = generation;
-  cache->target[idx][0] = NULL;
-  return err;
+  /* Amortize preparation over repeated calls, including short paths. */
+  if( !e->end && e->work>=vm->text_cnt*3UL/2UL ) {
+    uint n = (uint)vm->text_cnt;
+    uint start = cache->cursor+n<=FD_VM_DISPATCH_TARGET_CNT ? cache->cursor : 0U;
+    for( uint j=0U; j<FD_VM_DISPATCH_CNT; j++ ) {
+      struct fd_vm_dispatch_entry * old = cache->entry+j;
+      if( old->end<=start || old->start>=start+n ) continue;
+      if( old->active ) return fd_vm_exec_notrace( vm ); /* CPI parent */
+      old->end  = 0U;
+      old->work = 0UL;
+    }
+    e->start = start;
+    e->end   = start+n;
+    cache->cursor = e->end;
+    cache->target[start] = NULL;
+  }
+
+  e->active++;
+  int result = e->end ? exec_prepared( vm, cache->target+e->start ) : fd_vm_exec_notrace( vm );
+  if( !e->end ) e->work += vm->ic;
+  e->active--;
+  return result;
 }
