@@ -1490,7 +1490,7 @@ loc_find_key( fd_accdb_t *           accdb,
     } else {
       ulong off = fd_accdb_loc_slot_off( w );
       /* Keep speculative bytes on the header page and in private scratch. */
-      if( prefix && (off & 4095UL)+sizeof(*hdr)+prefix->sz<=4096UL ) {
+      if( prefix && prefix->sz<=sizeof(prefix->data) && (off & 4095UL)+sizeof(*hdr)+prefix->sz<=4096UL ) {
         prefix->sz = read_more( accdb, off, prefix, sizeof(*hdr), prefix->sz );
         *hdr = prefix->hdr;
       } else {
@@ -1675,34 +1675,38 @@ r_walk( fd_accdb_t const *      accdb,
 static uint
 loc_promote( fd_accdb_t *, ulong *, ulong, fd_accdb_disk_meta_t const *, uint );
 
+struct loc_result {
+  fd_accdb_disk_meta_t hdr;
+  ulong                off;
+};
+
 /* find_visible finds the version of pubkey fork_id sees: an accmeta (its index
    returned), or, with a location table, an L record (UINT_MAX returned,
-   *loc_off its offset, *hdr its header).  Neither: UINT_MAX with
-   *loc_off ULONG_MAX.  The caller is in an epoch. */
+   out->off its offset, out->hdr its header).  Neither: UINT_MAX with
+   out->off ULONG_MAX.  The caller is in an epoch. */
 
 static uint
 find_visible( fd_accdb_t *           accdb,
               fd_accdb_fork_id_t     fork_id,
               uchar const *          pubkey,
-              fd_accdb_disk_meta_t * hdr,
-              ulong *                loc_off,
+              struct loc_result *    out,
               int                    warm,
               struct loc_prefix *    prefix ) {
   fd_accdb_fork_t const * fork    = &accdb->fork_pool[ fork_id.val ];
   uint                    map_idx = (uint)( fd_hash32( pubkey, accdb->shmem->seed )&(accdb->shmem->chain_cnt-1UL) );
-  *loc_off = ULONG_MAX;
+  out->off = ULONG_MAX;
   long warn = 0L;
   for( ulong k=0UL;; k++ ) {
     uint root_generation = accdb->fork_pool[ FD_VOLATILE_CONST( accdb->shmem->root_fork_id ).val ].shmem->generation;
     uint acc = r_walk( accdb, fork, fork_id.val, root_generation, pubkey, map_idx );
     if( FD_LIKELY( acc!=UINT_MAX || !loc_on( accdb ) ) ) return acc;
     ulong w;
-    ulong * slot = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, hdr, prefix );
+    ulong * slot = loc_find_key( accdb, fd_accdb_loc_key( accdb->loc, pubkey ), pubkey, &w, &out->hdr, prefix );
     if( !slot ) return UINT_MAX;
     if( FD_LIKELY( !fd_accdb_loc_slot_dirty( w ) ) ) {
-      *loc_off = fd_accdb_loc_slot_off( w );
+      out->off = fd_accdb_loc_slot_off( w );
       /* Reuse small headers on acquire. Leave large records on the read-ahead path. */
-      if( warm && rec_sz( hdr->size )<=4096UL ) (void)loc_promote( accdb, slot, w, hdr, map_idx );
+      if( warm && rec_sz( out->hdr.size )<=4096UL ) (void)loc_promote( accdb, slot, w, &out->hdr, map_idx );
       return UINT_MAX;
     }
     /* DIRTY: the version is in R (being rooted under us); walk again */
@@ -3977,27 +3981,26 @@ fd_accdb_read_one_prefix( fd_accdb_t *       accdb,
 
   /* Find the visible version, as acquire does (in L, without promoting
      it: read-only joins use this too). */
-  fd_accdb_disk_meta_t hdr;
-  ulong                loc_off;
-  struct loc_prefix    prefix;
-  prefix.sz = out_data && cap<=sizeof(prefix.data) ? cap : 0UL;
-  uint acc_idx = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, 0, prefix.sz ? &prefix : NULL );
+  struct loc_result rec;
+  struct loc_prefix prefix;
+  prefix.sz = out_data ? cap : 0UL;
+  uint acc_idx = find_visible( accdb, fork_id, pubkey, &rec, 0, &prefix );
   fd_accdb_accmeta_t const * accmeta = acc_idx!=UINT_MAX ? &accdb->acc_pool[ acc_idx ] : NULL;
 
   int result = FD_ACCDB_READ_ONE_NOCACHE_MISS;
   *out_lamports = 0UL;
   if( FD_UNLIKELY( !accmeta ) ) {
-    if( loc_off!=ULONG_MAX ) {
+    if( rec.off!=ULONG_MAX ) {
       /* Rooted, in L only: the header we read has the fields */
-      ulong data_len = FD_ACCDB_SIZE_DATA( hdr.size );
+      ulong data_len = FD_ACCDB_SIZE_DATA( rec.hdr.size );
       accdb->metrics->accounts_acquired_per_class [ fd_accdb_cache_class( data_len ) ]++;
       accdb->metrics->accounts_not_found_per_class[ fd_accdb_cache_class( data_len ) ]++;
-      fd_memcpy( out_owner, hdr.owner, 32UL );
+      fd_memcpy( out_owner, rec.hdr.owner, 32UL );
       ulong n = out_data ? fd_ulong_min( cap, data_len ) : 0UL;
       if( n && n<=prefix.sz ) fd_memcpy( out_data, prefix.data, n );
-      else if( n ) read_full( accdb, loc_off+sizeof(hdr), out_data, n );
-      *out_lamports   = hdr.lamports;
-      *out_executable = FD_ACCDB_SIZE_EXEC( hdr.size );
+      else if( n ) read_full( accdb, rec.off+sizeof(rec.hdr), out_data, n );
+      *out_lamports   = rec.hdr.lamports;
+      *out_executable = FD_ACCDB_SIZE_EXEC( rec.hdr.size );
       *out_data_len   = data_len;
       result = FD_ACCDB_READ_ONE_NOCACHE_DISK;
       goto done;
@@ -4094,9 +4097,8 @@ visible_meta( fd_accdb_t *       accdb,
               uint *             es,
               uint *             gen,
               int                warm ) {
-  fd_accdb_disk_meta_t hdr;
-  ulong                loc_off;
-  uint                 acc = find_visible( accdb, fork_id, pubkey, &hdr, &loc_off, warm, NULL );
+  struct loc_result rec;
+  uint acc = find_visible( accdb, fork_id, pubkey, &rec, warm, NULL );
   if( FD_LIKELY( acc!=UINT_MAX ) ) {
     fd_accdb_accmeta_t const * m = &accdb->acc_pool[ acc ];
     *lamports = FD_VOLATILE_CONST( m->lamports );
@@ -4104,9 +4106,9 @@ visible_meta( fd_accdb_t *       accdb,
     *gen      = m->key.generation;
     return 1;
   }
-  if( loc_off==ULONG_MAX ) return 0;
-  *lamports = hdr.lamports;
-  *es       = hdr.size & ( FD_ACCDB_SIZE_EXEC_BIT|FD_ACCDB_SIZE_MASK );
+  if( rec.off==ULONG_MAX ) return 0;
+  *lamports = rec.hdr.lamports;
+  *es       = rec.hdr.size & ( FD_ACCDB_SIZE_EXEC_BIT|FD_ACCDB_SIZE_MASK );
   *gen      = 0U;
   return 1;
 }
