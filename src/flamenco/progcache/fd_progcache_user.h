@@ -92,6 +92,7 @@ struct fd_progcache {
   ulong   scratch_sz;
 
   uint spill_active;
+  struct fd_vm_dispatch * dispatch;
 };
 
 /* fd_progcache_spill_held returns 1 if cache holds the spill buffer

@@ -676,6 +676,7 @@ FD_UNIT_TEST( cross_join_reclaim ) {
   FD_TEST( test_pull( A, acc.entry, xid, &key, &load_env ) );
   fd_progcache_rec_t * rec = fd_progcache_peek( B, xid, &key, 0UL, 0UL );
   FD_TEST( rec );
+  uint generation = rec->generation;
 
   /* A unmaps and detaches it via cancel.  Collection cannot happen while B
      reads it -- and A is not the join that becomes the final reader, which is
@@ -686,6 +687,13 @@ FD_UNIT_TEST( cross_join_reclaim ) {
   /* B releases the read lock, and B (NOT A) is the join that collects it. */
   fd_progcache_rec_close( B, rec );
   FD_TEST( fd_prog_reclaim_work( B->join )==1UL );      /* cross-join collection */
+
+  xid = fd_progcache_attach_child( A->join, fd_progcache_fork_id_initial() );
+  FD_TEST( test_pull( A, acc.entry, xid, &key, &load_env ) );
+  FD_TEST( fd_progcache_peek( B, xid, &key, 0UL, 0UL )==rec );
+  FD_TEST( generation && rec->generation==generation+1U );
+  fd_progcache_rec_close( B, rec );
+  fd_progcache_cancel_fork( A->join, xid );
   FD_TEST( fd_progcache_leave( B, NULL ) );
   test_env_destroy( env );
 }
@@ -2025,6 +2033,7 @@ FD_UNIT_TEST( spill_basic ) {
                      1, valid_program_data, valid_program_data_sz );
   fd_progcache_rec_t * srec = fd_progcache_pull( env->progcache, xid, &spill_key, &load_env, acc->entry );
   FD_TEST( srec );                                                    /* loaded (via spill) */
+  FD_TEST( !srec->generation );
   FD_TEST( srec->data_gaddr && srec->rodata_sz>0U );                  /* program data present */
   FD_TEST( env->progcache->metrics->spill_cnt - spill_before == 1UL );/* went through spill */
   fd_progcache_rec_close( env->progcache, srec );                     /* closes spill scratch */

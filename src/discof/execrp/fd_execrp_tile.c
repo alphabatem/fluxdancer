@@ -14,6 +14,7 @@
 #include "../../ballet/blake3/fd_blake3.h" /* for FD_BLAKE3_XN_MAX */
 #include "../../flamenco/runtime/tests/fd_dump_pb.h"
 #include "../../flamenco/progcache/fd_progcache_user.h"
+#include "../../flamenco/vm/fd_vm.h"
 #include "../../flamenco/log_collector/fd_log_collector_base.h"
 #include "../../disco/events/generated/fd_event_gen.h"
 #include "../../flamenco/events/fd_event_runtime.h"
@@ -133,6 +134,8 @@ scratch_footprint( fd_topo_tile_t const * tile ) {
     }
   }
 
+  if( tile->execrp.diff_shadow_path[0] )
+    l = FD_LAYOUT_APPEND( l, alignof(struct fd_vm_dispatch), sizeof(struct fd_vm_dispatch) );
   return FD_LAYOUT_FINI(  l, scratch_align() );
 }
 
@@ -506,6 +509,10 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->result = (fd_execrp_result_t *)fd_topo_obj_laddr( topo, result_obj_id )+tile->kind_id;
 
   FD_TEST( fd_progcache_join( ctx->progcache, fd_topo_obj_laddr( topo, tile->execrp.progcache_obj_id ), pc_scratch, FD_PROGCACHE_SCRATCH_FOOTPRINT ) );
+  if( tile->execrp.diff_shadow_path[0] ) {
+    ctx->progcache->dispatch = FD_SCRATCH_ALLOC_APPEND( l, alignof(struct fd_vm_dispatch), sizeof(struct fd_vm_dispatch) );
+    memset( ctx->progcache->dispatch, 0, sizeof(struct fd_vm_dispatch) );
+  }
   FD_TEST( (ctx->bpf_frames = fd_bpf_frames_join( _bpf_frames, fd_topo_obj_laddr( topo, tile->execrp.bpf_frames_obj_id ) )) );
 
   void * _txncache_shmem = fd_topo_obj_laddr( topo, tile->execrp.txncache_obj_id );

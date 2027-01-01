@@ -385,6 +385,32 @@ fd_vm_exec_trace( fd_vm_t * vm );
 int
 fd_vm_exec_notrace( fd_vm_t * vm );
 
+/* Worker-local interpreter targets, bound to one program cache join. */
+#define FD_VM_DISPATCH_CNT        (1024U)
+#define FD_VM_DISPATCH_TARGET_CNT (3U<<20)
+#define FD_VM_DISPATCH_TEXT_MAX   (FD_VM_DISPATCH_TARGET_CNT/4U)
+
+struct fd_vm_dispatch_entry {
+  ulong const * text;
+  uint          generation;
+  uint          active;
+  uint          start;
+  uint          end;
+  ulong         work;
+};
+
+struct fd_vm_dispatch {
+  struct fd_vm_dispatch_entry entry[ FD_VM_DISPATCH_CNT ];
+  void const *                target[ FD_VM_DISPATCH_TARGET_CNT ];
+  uint                        cursor;
+};
+
+/* Caller holds the program record read lock throughout execution. */
+int
+fd_vm_exec_cached( fd_vm_t *               vm,
+                   struct fd_vm_dispatch * cache,
+                   uint                    generation );
+
 static inline int
 fd_vm_exec( fd_vm_t * vm ) {
   if( FD_UNLIKELY( vm->trace ) ) return fd_vm_exec_trace  ( vm );

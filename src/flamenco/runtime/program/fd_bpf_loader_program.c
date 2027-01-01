@@ -503,7 +503,8 @@ bpf_execute( fd_exec_instr_ctx_t *      instr_ctx,
 
   long const regime1 = fd_tickcount();
 
-  int exec_err = fd_vm_exec( vm );
+  struct fd_vm_dispatch * dispatch = instr_ctx->runtime->progcache->dispatch;
+  int exec_err = dispatch ? fd_vm_exec_cached( vm, dispatch, cache_entry->generation ) : fd_vm_exec( vm );
   instr_ctx->txn_out->details.compute_budget.compute_meter = vm->cu;
 
   long const regime2 = fd_tickcount();

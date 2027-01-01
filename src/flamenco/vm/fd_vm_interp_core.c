@@ -29,6 +29,15 @@
 
   void const * const * const version_interp_jump_table = interp_jump_table[ vm->sbpf_version ];
 
+# ifdef FD_VM_INTERP_CACHED
+  if( FD_UNLIKELY( !target[0] ) ) {
+    for( ulong i=0UL; i<vm->text_cnt; i++ ) target[i] = version_interp_jump_table[ (uchar)text[i] ];
+  }
+# define INTERP_TARGET target[ pc ]
+# else
+# define INTERP_TARGET version_interp_jump_table[ instr & 255UL ]
+# endif
+
   ulong instr;
 
 #define reg      (vm->reg)
@@ -78,12 +87,15 @@
   /* Dispatch at each handler so the predictor can learn opcode pairs. */
 # define INTERP_DISPATCH                              \
   instr = text[ pc ];                                 \
-  goto *version_interp_jump_table[ instr & 255UL ]
+  goto *INTERP_TARGET
 
 # ifndef FD_VM_INTERP_EXE_TRACING_ENABLED
 # define INTERP_NEXT                                                                                                \
   if( FD_UNLIKELY( pc>=block_text_limit ) ) goto sigtext_or_sigcost; /* Note: untaken branches don't consume BTB */ \
   INTERP_DISPATCH
+# ifdef FD_VM_INTERP_CACHED
+# define INTERP_MEM_END(opcode,sz) INTERP_INSTR_END
+# else
   /* Consecutive 64-bit accesses can reuse the current version's handler. */
 # define INTERP_MEM_END(opcode,sz) {                                    \
     pc++;                                                              \
@@ -93,6 +105,7 @@
     if( (sz)==8UL && (uchar)instr==prev ) goto interp_##opcode;         \
     goto *version_interp_jump_table[ instr & 255UL ];                   \
   }
+# endif
 # else
 # define INTERP_NEXT goto interp_exec
 # define INTERP_MEM_END(opcode,sz) INTERP_INSTR_END
@@ -633,6 +646,7 @@ interp_halt:
 # undef INTERP_INSTR_BEGIN
 # undef INTERP_NEXT
 # undef INTERP_DISPATCH
+# undef INTERP_TARGET
 # undef INTERP_SYSCALL_EXEC
 # undef INTERP_SYSCALL_EXEC_DUMP
 # undef LONG_SHR_WRAP
