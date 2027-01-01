@@ -501,7 +501,8 @@ fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, ulong slots_left ) {
   int warm = slots_left && slots_left<=FD_ACCDB_CLAIM_LEAD_SLOTS;
   if( slots_left>FD_ACCDB_CLAIM_LEAD_SLOTS && slots_left<=2UL*FD_ACCDB_CLAIM_LEAD_SLOTS ) {
     fd_accdb_claim_calendar_t const * cal = claim_calendar( accdb->shmem );
-    warm = FD_VOLATILE_CONST( cal->count[epoch%FD_ACCDB_CLAIM_BUCKETS] )>FD_ACCDB_CLAIM_MAX/2UL;
+    ulong count = FD_VOLATILE_CONST( cal->count[epoch%FD_ACCDB_CLAIM_BUCKETS] );
+    warm = fd_ulong_min( count, cal->limit )>FD_ACCDB_CLAIM_MAX/2UL;
   }
   if( warm ) FD_VOLATILE( accdb->shmem->claim_deadline ) = fd_log_wallclock()+500000000L;
   FD_VOLATILE( accdb->shmem->claim_window ) = (epoch<<1) | (ulong)!!warm;

@@ -296,6 +296,8 @@ test_claims( int indexed ) {
   if( indexed ) FD_TEST( fd_accdb_prepare_data_len_sum( db, root, 1UL, &key )==size );
   ulong * count = &cal->count[42UL%FD_ACCDB_CLAIM_BUCKETS];
   FD_TEST( *count==1UL && cal->limit==g_shmem->acc_max/16UL );
+  ulong limit = cal->limit;
+  cal->limit = FD_ACCDB_CLAIM_MAX;
   *count = FD_ACCDB_CLAIM_MAX/2UL;
   fd_accdb_claim_window( db, 42UL, FD_ACCDB_CLAIM_LEAD_SLOTS+1UL );
   FD_TEST( !(g_shmem->claim_window&1UL) );
@@ -304,6 +306,9 @@ test_claims( int indexed ) {
   FD_TEST( !(g_shmem->claim_window&1UL) );
   fd_accdb_claim_window( db, 42UL, 2UL*FD_ACCDB_CLAIM_LEAD_SLOTS );
   FD_TEST( g_shmem->claim_window&1UL );
+  cal->limit = limit;
+  fd_accdb_claim_window( db, 42UL, 2UL*FD_ACCDB_CLAIM_LEAD_SLOTS );
+  FD_TEST( !(g_shmem->claim_window&1UL) );
   *count = 1UL;
   fd_accdb_claim_window( db, 42UL, 0 );
   bg( db );
