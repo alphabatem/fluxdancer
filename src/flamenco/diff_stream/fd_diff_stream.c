@@ -30,9 +30,10 @@ fd_diff_changes( uint8_t const * old_data, size_t old_sz,
   }
   size_t i = 0;
   while( i<common ) {
-    if( common-i>=256 && !memcmp( old_data+i, new_data+i, 8 ) ) {
+    if( common-i>=32 && !memcmp( old_data+i, new_data+i, 8 ) ) {
       while( common-i>=8192 && cnt<16 && !memcmp( old_data+i, new_data+i, 1024 ) ) i += 1024;
       while( common-i>=256 && !memcmp( old_data+i, new_data+i, 256 ) ) i += 256;
+      while( common-i>=32 && !memcmp( old_data+i, new_data+i, 32 ) ) i += 32;
     }
     while( common-i>=8 && !memcmp( old_data+i, new_data+i, 8 ) ) i += 8;
     while( i<common && old_data[i]==new_data[i] ) i++;
