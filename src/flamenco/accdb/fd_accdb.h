@@ -152,6 +152,7 @@ void
 fd_accdb_snapshot_load_end( fd_accdb_t * accdb );
 
 #define FD_ACCDB_CLAIM_SZ (104UL)
+#define FD_ACCDB_CLAIM_MAX (1UL<<20)
 #define FD_ACCDB_CLAIM_LEAD_SLOTS (3200UL)
 
 /* Optional feed hints. Enable once before restore. Snapshot callers
@@ -162,8 +163,9 @@ fd_accdb_enable_claims( fd_accdb_shmem_t * shmem, uchar const program[32] );
 void
 fd_accdb_snapshot_claim( fd_accdb_t * accdb, uchar const * key, uchar const * owner, uchar const * data, ulong off );
 
+/* Pass zero while catching up. */
 void
-fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, int warm );
+fd_accdb_claim_window( fd_accdb_t * accdb, ulong epoch, ulong slots_left );
 
 /* LONG_MAX when no claim batch needs a timed wake. */
 long

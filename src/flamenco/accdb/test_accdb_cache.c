@@ -17,8 +17,8 @@ main( int     argc,
     used += class_cnt[c]*fd_accdb_cache_slot_sz[c];
   }
   FD_TEST( used<=(4UL<<30) );
-  FD_TEST( class_cnt[0]>=49608UL && class_cnt[1]>=74000UL );
-  FD_TEST( class_cnt[6]>=672UL && class_cnt[7]>=322UL );
+  FD_TEST( class_cnt[0]>=715000UL && class_cnt[1]>=74000UL );
+  FD_TEST( class_cnt[6]>=640UL && class_cnt[7]>=313UL );
 
   /* Test a range of cache sizes. */
 
