@@ -249,6 +249,27 @@ main( int argc, char ** argv ) {
     FD_TEST( pread( fd, digest, 32UL, (off_t)(4096UL+head+120UL) )==32L );
     FD_TEST( !memcmp( digest, hash.bytes, 32UL ) );
   }
+  /* Overflow the exact run limit and change the last partial page. */
+  ulong sz = (1UL<<19)-3UL;
+  sparse.prior_data_len = sparse.data_len = sz;
+  for( ulong i=0; i<1025UL; i++ ) data[2*i] = 1;
+  data[sz-1UL] = 1;
+  ulong head = read_word( 256UL );
+  fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
+  uchar record[9000];
+  ulong len = read_word( 256UL )-head;
+  FD_TEST( len>152UL && len<=sizeof(record) );
+  FD_TEST( pread( fd, record, len, (off_t)(4096UL+head) )==(long)len && record[4]==FD_DIFF_PATCH );
+  fd_diff_t diff;
+  fd_diff_batch_t batch;
+  fd_diff_update_t runs[2];
+  FD_TEST( !fd_diff_decode( record+152, FD_LOAD( uint, record )-152UL, &diff, &batch, 1, runs, 2 ) );
+  FD_TEST( !fd_diff_apply( &batch, prior, &sz, sizeof(prior) ) && sz==sparse.data_len && !memcmp( prior, data, sz ) );
+  for( ulong i=0; i<sz; i+=128UL ) data[i] ^= 1;
+  head = read_word( 256UL );
+  fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
+  FD_TEST( read_word( 256UL )==head+fd_ulong_align_up( 120UL+sz, 8UL ) );
+  FD_TEST( pread( fd, record, 5, (off_t)(4096UL+head) )==5 && record[4]==FD_DIFF_FULL );
   if( fd_diff_shadow_feed() ) check_feed();
   if( read_word( 56UL )==1UL ) check_demo_overrun();
   FD_TEST( !read_word( 40UL ) );

@@ -45,6 +45,17 @@ select_payload( struct fd_diff_capture * cap, struct fd_diff_write * w, fd_acc_t
     n = fd_diff_changes( acc->prior_data+off, len, acc->data+off, len, cap->runs, limit );
     for( int j=0; j<n; j++ ) cap->runs[j].offset += (uint)off;
   } else n = fd_diff_changes( acc->prior_data, acc->prior_data_len, acc->data, acc->data_len, cap->runs, limit );
+  if( FD_UNLIKELY( n<0 && acc->data_len>=(128UL<<10) && acc->data_len==acc->prior_data_len && limit>=128UL ) ) {
+    /* Fragmented writes can still leave most large account pages unchanged. */
+    ulong step = fd_ulong_pow2_up( acc->data_len )/128UL;
+    n = 0;
+    for( ulong i=0; i<acc->data_len; i+=step ) {
+      ulong sz = fd_ulong_min( step, acc->data_len-i );
+      if( !memcmp( acc->prior_data+i, acc->data+i, sz ) ) continue;
+      if( (ulong)n*step>=acc->data_len/2UL ) return;
+      cap->runs[n++] = (fd_diff_update_t){ (uint)i, (uint)sz, acc->data+i };
+    }
+  }
   if( n<0 || (!n && w->base_version==FD_DIFF_PREIMAGE_BASE && acc->data_len<=32UL) ) return;
   for( int j=0; j<n; j++ ) bytes += 8UL + cap->runs[j].length;
   /* The Go v1 reader requires a byte after the final run header. */
