@@ -588,6 +588,7 @@ deser_pull_response( fd_gossip_message_t * message,
                      ulong                 original_sz ) {
   READ_BYTES( message->pull_response->from, 32UL, payload, payload_sz );
   READ_U64( message->pull_response->values_len, payload, payload_sz );
+  CHECK( message->pull_response->values_len<=FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS );
   for( ulong i=0UL; i<message->pull_response->values_len; i++ ) {
     message->pull_response->values[ i ].offset = original_sz-*payload_sz;
     CHECK( deser_value( &message->pull_response->values[ i ], payload, payload_sz ) );
@@ -603,6 +604,7 @@ deser_push( fd_gossip_message_t * message,
             ulong                 original_sz ) {
   READ_BYTES( message->push->from, 32UL, payload, payload_sz );
   READ_U64( message->push->values_len, payload, payload_sz );
+  CHECK( message->push->values_len<=FD_GOSSIP_MESSAGE_MAX_DECODED_CRDS );
   for( ulong i=0UL; i<message->push->values_len; i++ ) {
     message->push->values[ i ].offset = original_sz-*payload_sz;
     CHECK( deser_value( &message->push->values[ i ], payload, payload_sz ) );
