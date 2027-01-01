@@ -358,6 +358,7 @@ test_reward_compaction( void ) {
   FD_TEST( !g_shmem->reward_ticks && !fd_accdb_compaction_paced( g_shmem, 100L, 0L, t+1L, 1 ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 100L, t, t+1L, 1 ) );
   g_shmem->partition_fallocated = g_shmem->partition_max+1UL;
+  FD_TEST( fd_accdb_compaction_deadline( accdb )==LONG_MAX );
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t, t+49L, 1 ) );
   FD_TEST( !fd_accdb_compaction_paced( g_shmem, 800L, t, t+50L, 1 ) );
   FD_TEST( fd_accdb_compaction_paced( g_shmem, 800L, t, t+99L, 0 ) );
