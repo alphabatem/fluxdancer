@@ -99,6 +99,7 @@
 
 #define FD_ACCDB_CACHE_MIN_RESERVED_TXN (3UL*FD_ACCDB_MAX_TX_ACCOUNT_LOCKS)
 #define FD_ACCDB_CACHE_MIN_RESERVED_BUNDLE (3UL*FD_ACCDB_MAX_ACQUIRE_CNT)
+#define FD_ACCDB_CLAIM_CACHE_EXTRA         (110UL<<20)
 
 FD_FN_CONST static inline ulong
 fd_accdb_cache_min_reserved( int bundle_enabled ) {

@@ -461,7 +461,8 @@ void
 fd_accdb_enable_claims( fd_accdb_shmem_t * shmem,
                         uchar const program[32] ) {
   if( !shmem->loc_hint_off || shmem->acc_max<1024UL || shmem->cache_class_used[0].val!=ULONG_MAX ) return;
-  ulong limit = fd_ulong_min( FD_ACCDB_CLAIM_MAX, shmem->acc_max/16UL );
+  ulong cap = shmem->cache_class_max[0]>=FD_ACCDB_CLAIM_MAX/2UL ? FD_ACCDB_CLAIM_MAX : FD_ACCDB_CLAIM_MAX/2UL;
+  ulong limit = fd_ulong_min( cap, shmem->acc_max/16UL );
   shmem->loc_hint_cnt = shmem->acc_max - (sizeof(fd_accdb_claim_calendar_t)+limit*FD_ACCDB_CLAIM_BUCKETS*sizeof(uint))/(2UL*sizeof(uint));
   shmem->claim_off = shmem->loc_hint_off + shmem->loc_hint_cnt*2UL*sizeof(uint);
   fd_accdb_claim_calendar_t * cal = claim_calendar( shmem );
