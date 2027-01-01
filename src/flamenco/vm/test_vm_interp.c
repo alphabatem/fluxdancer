@@ -356,6 +356,29 @@ assert_trace_notrace_eq( char const *          name,
 }
 
 static void
+test_dispatch_reuse( fd_exec_instr_ctx_t * instr_ctx ) {
+  static struct fd_vm_dispatch cache;
+  fd_sha256_t sha[1];
+  fd_vm_t storage[1];
+  fd_vm_t * vm = fd_vm_join( fd_vm_new( storage ) );
+  ulong reg[ FD_VM_REG_CNT ] = { 5UL };
+  ulong text[512];
+  for( ulong i=1UL; i<511UL; i++ ) text[i] = fd_vm_instr( FD_SBPF_OP_ADD64_IMM, 0UL, 0UL, 0, 0U );
+  text[511] = fd_vm_instr( FD_SBPF_OP_EXIT, 0UL, 0UL, 0, 0U );
+  for( uint gen=0U; gen<12U; gen++ ) {
+    text[0] = fd_vm_instr( gen&1U ? FD_SBPF_OP_ADD64_IMM : FD_SBPF_OP_MOV64_IMM, 0UL, 0UL, 0, 3U );
+    for( uint run=0U; run<2U; run++ ) {
+      FD_TEST( fd_vm_init( vm, instr_ctx, FD_VM_HEAP_DEFAULT, 512UL, (uchar const *)text, sizeof(text),
+                           text, 512UL, 0UL, sizeof(text), 0UL, NULL, FD_SBPF_V0, NULL,
+                           fd_sha256_join( fd_sha256_new( sha ) ), NULL, 0U, NULL, 0, 0, reg ) );
+      FD_TEST( fd_vm_exec_cached( vm, &cache, gen )==FD_VM_SUCCESS );
+      FD_TEST( vm->reg[0]==(gen&1U ? 8UL : 3UL) && vm->ic==512UL && !vm->cu );
+      FD_TEST( cache.next==gen );
+    }
+  }
+}
+
+static void
 test_trace_notrace_parity( fd_exec_instr_ctx_t * instr_ctx ) {
   /* 1. Multi-LDDW basic block + untaken/taken branches + negative SIMM/OFFSET + high src_reg (r8..r10) */
   ulong prog_lddw_branch[] = {
@@ -2595,6 +2618,7 @@ main( int     argc,
   test_lazy_stack_zeroing( instr_ctx );
   test_lazy_heap_zeroing( instr_ctx );
   test_trace_notrace_parity( instr_ctx );
+  test_dispatch_reuse( instr_ctx );
   test_input_region_lookup( instr_ctx );
 
   ulong   text_cnt = 1024UL*1024UL;
