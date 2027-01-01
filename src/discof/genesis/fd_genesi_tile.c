@@ -125,8 +125,11 @@ scratch_footprint( fd_topo_tile_t const * tile ) {
 FD_FN_CONST static inline ulong
 loose_footprint( fd_topo_tile_t const * tile ) {
   (void)tile;
-  /* Leftover space for bzip2 allocations */
-  return 1UL<<26; /* 64 MiB */
+#if FD_HAS_ALLOC_CFG_LARGE
+  return 64UL<<20; /* One allocator superblock */
+#else
+  return 8UL<<20; /* One bzip2 decoder and its 900k-entry table */
+#endif
 }
 
 static inline int
