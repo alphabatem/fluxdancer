@@ -70,6 +70,8 @@ struct fd_execrp_tile {
   ulong txn_idx;
   ulong slot;
   ulong dispatch_time_comp;
+  long  linger_ticks;
+  long  linger_until;
   int   want_alts;
 
   fd_execrp_result_t * result;
@@ -434,7 +436,17 @@ returnable_frag( fd_execrp_tile_t *  ctx,
   FD_MGAUGE_SET( EXECRP, IS_PROCESSING, 0UL );
 
   fd_stem_credit_return( stem, in_idx, seq+1UL );
+  /* A completed transaction can release a dependent transaction. */
+  if( ctx->linger_ticks ) {
+    int linger = (sig>>32)==FD_EXECRP_TT_TXN_EXEC && FD_VOLATILE_CONST( stem->sleep->direct_replay );
+    ctx->linger_until = linger ? fd_tickcount()+ctx->linger_ticks : 0L;
+  }
   return 0;
+}
+
+static inline int
+prevent_park( fd_execrp_tile_t * ctx ) {
+  return ctx->linger_until && fd_tickcount()<ctx->linger_until;
 }
 
 extern FD_TL int fd_wksp_oom_silent;
@@ -524,6 +536,8 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->accdb = fd_accdb_join( fd_accdb_new( _accdb, accdb_shmem, FD_ACCDB_FD_RW, 0UL, NULL, accdb_sleep, fd_topo_find_tile( topo, "accdb", 0UL ), 0 ) );
   FD_TEST( ctx->accdb );
   if( tile->execrp.diff_shadow_path[0] ) fd_accdb_set_load_wait( ctx->accdb, wait_for_load );
+  ctx->linger_ticks = !ctx->tile_idx && accdb_sleep && fd_diff_shadow_feed() ? (long)(48000.0*fd_tempo_tick_per_ns( NULL )) : 0L;
+  ctx->linger_until = 0L;
 
   /* First find and setup the in-link from replay to exec. */
   ctx->replay_in->idx = fd_topo_find_tile_in_link( topo, tile, "replay_execrp", ctx->tile_idx );
@@ -684,6 +698,7 @@ populate_allowed_fds( fd_topo_t const *      topo FD_PARAM_UNUSED,
 #define STEM_CALLBACK_CONTEXT_ALIGN alignof(fd_execrp_tile_t)
 
 #define STEM_CALLBACK_METRICS_WRITE   metrics_write
+#define STEM_CALLBACK_PREVENT_PARK    prevent_park
 #define STEM_CALLBACK_AFTER_CREDIT    after_credit
 #define STEM_CALLBACK_RETURNABLE_FRAG returnable_frag
 
