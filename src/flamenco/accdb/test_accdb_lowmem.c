@@ -338,6 +338,17 @@ test_snapshot( void ) {
   FD_TEST( fd_accdb_read_one_prefix( accdb, root, key, &lam, &ex, owner, prefix, sizeof(prefix), &dl )==FD_ACCDB_READ_ONE_NOCACHE_DISK );
   FD_TEST( fd_accdb_metrics( accdb )->read_ops==ops+1UL && dl==val_len( 4UL, ver[4] ) && dl<sizeof(prefix) );
   for( ulong i=0UL; i<sizeof(prefix); i++ ) FD_TEST( prefix[i]==( i<dl ? val_byte( 4UL, ver[4], i ) : 0xA5 ) );
+  /* The 28-byte account fits the hint, the 224-byte account needs a second read. */
+  uchar larger[32]; key_of( 32UL, larger );
+  uchar const * batch[2] = { key, larger };
+  int writable[2] = { 1, 1 };
+  fd_acc_t pair[2];
+  ops = fd_accdb_metrics( accdb )->read_ops;
+  fd_accdb_acquire_with_hint( accdb, root, 2UL, batch, writable, pair, 200UL );
+  FD_TEST( fd_accdb_metrics( accdb )->read_ops==ops+3UL );
+  FD_TEST( pair[0].owner[0]==4 && pair[0].data_len==dl && !memcmp( pair[0].prior_data, prefix, dl ) );
+  FD_TEST( pair[1].owner[0]==32 && pair[1].data_len==224UL && pair[1].data[223]==val_byte( 32UL, 0UL, 223UL ) );
+  fd_accdb_release( accdb, 2UL, pair );
   check_acct( accdb, root, 4UL, ver[4] );
   reads = fd_accdb_shmetrics( accdb )->loc_readaheads;
   fd_accdb_readahead( accdb, key );

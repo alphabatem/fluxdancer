@@ -421,7 +421,7 @@ fd_accdb_acquire_b( fd_accdb_t *          accdb,
                     uchar const * const * pubkeys,
                     fd_acc_t *            out_accs );
 
-/* Like fd_accdb_acquire.  The payload size hint only limits readahead. */
+/* Like fd_accdb_acquire.  The hint bounds speculative reads, never the returned data. */
 void
 fd_accdb_acquire_with_hint( fd_accdb_t *          accdb,
                             fd_accdb_fork_id_t    fork_id,

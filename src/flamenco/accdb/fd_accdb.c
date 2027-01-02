@@ -1465,7 +1465,7 @@ loc_dirty_is( fd_accdb_t *  accdb,
 
 struct loc_prefix {
   fd_accdb_disk_meta_t hdr;
-  uchar data[ 256UL-sizeof(fd_accdb_disk_meta_t) ];
+  uchar data[ 200 ]; /* Stake account payload. */
   ulong sz;
 };
 
@@ -1876,16 +1876,20 @@ loc_acquire( fd_accdb_t *            accdb,
              fd_accdb_fork_t const * fork,
              fd_accdb_fork_id_t      fork_id,
              uchar const *           pubkey,
-             uint                    map_idx ) {
+             uint                    map_idx,
+             struct loc_prefix *     prefix ) {
   fd_accdb_loc_key_t key  = fd_accdb_loc_key( accdb->loc, pubkey );
   long               warn = 0L;
   for( ulong k=0UL;; k++ ) {
     uint root_generation = accdb->fork_pool[ FD_VOLATILE_CONST( accdb->shmem->root_fork_id ).val ].shmem->generation;
     uint acc = r_walk( accdb, fork, fork_id.val, root_generation, pubkey, map_idx );
-    if( acc!=UINT_MAX ) return acc;
+    if( acc!=UINT_MAX ) {
+      if( prefix ) prefix->sz = 0UL; /* A retry found another version in R. */
+      return acc;
+    }
     ulong w;
     fd_accdb_disk_meta_t hdr;
-    ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr, NULL );
+    ulong * slot = loc_find_key( accdb, key, pubkey, &w, &hdr, prefix );
     if( !slot ) return UINT_MAX;
     if( FD_LIKELY( !( w & ( FD_ACCDB_LOC_BUSY_BIT|FD_ACCDB_LOC_DIRTY_BIT ) ) ) ) {
       /* Start the rest of a large record's data now: phase 5 reads it
@@ -3261,6 +3265,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
                         fd_accdb_fork_id_t    fork_id,
                         int                   reservation_type,
                         ulong                 ra_data,
+                        struct loc_prefix *   prefixes,
                         ulong                 pubkeys_cnt,
                         uchar const * const * pubkeys,
                         int const *           writable,
@@ -3324,9 +3329,11 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
       hinted[ i ] = (uchar)(acc[ i ]==UINT_MAX);
       if( FD_LIKELY( !hinted[ i ] ) ) continue;
       miss_cnt++;
+      struct loc_prefix * prefix = prefixes ? prefixes+i : NULL;
+      if( prefix ) prefix->sz = ra_data;
       uint a;
       for(;;) {
-        a = loc_acquire( accdb, fork, fork_id, pubkeys[ i ], map_idx[ i ] );
+        a = loc_acquire( accdb, fork, fork_id, pubkeys[ i ], map_idx[ i ], prefix );
         if( FD_LIKELY( a!=LOC_ACQ_WAIT ) ) break;
         acc_wait( accdb );
       }
@@ -3501,7 +3508,10 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
       FD_TEST( FD_ACCDB_OFF_CLEAN( off ) );
 #endif
       fd_racesan_hook( "accdb_acquire:pre_read" );
-      read_full( accdb, off+offsetof( fd_accdb_disk_meta_t, owner ), l->owner, 32UL+n );
+      if( prefixes && hinted[ i ] && n && n<=prefixes[ i ].sz ) {
+        fd_memcpy( l->owner, prefixes[ i ].hdr.owner, 32UL );
+        fd_memcpy( l+1UL,    prefixes[ i ].data,      n    );
+      } else read_full( accdb, off+offsetof( fd_accdb_disk_meta_t, owner ), l->owner, 32UL+n );
     }
     l->acc_idx = acc[ i ];
     line_seq_close( l );
@@ -3612,7 +3622,9 @@ fd_accdb_acquire( fd_accdb_t *          accdb,
                   uchar const * const * pubkeys,
                   int *                 writable,
                   fd_acc_t *            out_accs ) {
-  fd_accdb_acquire_with_hint( accdb, fork_id, pubkeys_cnt, pubkeys, writable, out_accs, FD_ACCDB_LOC_RA_DATA );
+  FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_IDLE );
+  accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_OPEN;
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_SIMPLE, FD_ACCDB_LOC_RA_DATA, NULL, pubkeys_cnt, pubkeys, writable, out_accs );
 }
 
 void
@@ -3625,7 +3637,9 @@ fd_accdb_acquire_with_hint( fd_accdb_t *          accdb,
                             ulong                 data_sz_hint ) {
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_IDLE );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_OPEN;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_SIMPLE, fd_ulong_min( data_sz_hint, FD_ACCDB_LOC_RA_DATA ), pubkeys_cnt, pubkeys, writable, out_accs );
+  struct loc_prefix scratch[ FD_ACCDB_MAX_TX_ACCOUNT_LOCKS ];
+  int capture = loc_on( accdb ) && pubkeys_cnt<=FD_ACCDB_MAX_TX_ACCOUNT_LOCKS && data_sz_hint<=sizeof(scratch->data);
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_SIMPLE, fd_ulong_min( data_sz_hint, FD_ACCDB_LOC_RA_DATA ), capture ? scratch : NULL, pubkeys_cnt, pubkeys, writable, out_accs );
 }
 
 void
@@ -3637,7 +3651,7 @@ fd_accdb_acquire_a( fd_accdb_t *             accdb,
                        fd_acc_t *            out_accs ) {
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_IDLE );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_PHASE_A;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_MAYBE_PROGRAMDATA, FD_ACCDB_LOC_RA_DATA, pubkeys_cnt, pubkeys, writable, out_accs );
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_MAYBE_PROGRAMDATA, FD_ACCDB_LOC_RA_DATA, NULL, pubkeys_cnt, pubkeys, writable, out_accs );
 }
 
 void
@@ -3651,7 +3665,7 @@ fd_accdb_acquire_b( fd_accdb_t *          accdb,
   static int const readonly[ FD_ACCDB_MAX_ACQUIRE_CNT ] = {0};
   FD_TEST( accdb->acquire_state==FD_ACCDB_ACQUIRE_STATE_PHASE_A );
   accdb->acquire_state = FD_ACCDB_ACQUIRE_STATE_OPEN;
-  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_ALREADY_RESERVED, FD_ACCDB_LOC_RA_DATA, pubkeys_cnt, pubkeys, readonly, out_accs );
+  fd_accdb_acquire_inner( accdb, fork_id, RESERVATION_TYPE_ALREADY_RESERVED, FD_ACCDB_LOC_RA_DATA, NULL, pubkeys_cnt, pubkeys, readonly, out_accs );
 }
 
 /* commit_dst picks a commit's line: a line of class c, retried until
