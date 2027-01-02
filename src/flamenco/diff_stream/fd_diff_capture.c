@@ -48,14 +48,16 @@ select_payload( struct fd_diff_capture * cap, struct fd_diff_write * w, fd_acc_t
   if( FD_UNLIKELY( n<0 && acc->data_len>=(128UL<<10) && acc->data_len==acc->prior_data_len && limit>=128UL ) ) {
     /* Fragmented writes can still leave most large account pages unchanged. */
     ulong step = fd_ulong_pow2_up( acc->data_len )/128UL;
+    ulong selected = 0UL;
     n = 0;
     for( ulong i=0; i<acc->data_len; i+=step ) {
       ulong sz = fd_ulong_min( step, acc->data_len-i );
       if( !memcmp( acc->prior_data+i, acc->data+i, sz ) ) continue;
-      if( (ulong)n*step>=acc->data_len/2UL ) return;
+      if( selected>=acc->data_len/2UL ) return;
       ulong lo=i, hi=i+sz;
       while( hi-lo>512UL && !memcmp( acc->prior_data+lo, acc->data+lo, 512UL ) ) lo += 512UL;
       while( hi-lo>512UL && !memcmp( acc->prior_data+hi-512UL, acc->data+hi-512UL, 512UL ) ) hi -= 512UL;
+      selected += hi-lo;
       cap->runs[n++] = (fd_diff_update_t){ (uint)lo, (uint)(hi-lo), acc->data+lo };
     }
   }

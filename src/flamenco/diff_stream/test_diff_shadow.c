@@ -249,21 +249,23 @@ main( int argc, char ** argv ) {
     FD_TEST( pread( fd, digest, 32UL, (off_t)(4096UL+head+120UL) )==32L );
     FD_TEST( !memcmp( digest, hash.bytes, 32UL ) );
   }
-  /* Overflow the exact run limit and change the last partial page. */
+  /* Overflow the exact run limit with sparse edits across all 128 pages. */
   ulong sz = (1UL<<19)-3UL;
   sparse.prior_data_len = sparse.data_len = sz;
   for( ulong i=0; i<1025UL; i++ ) data[2*i] = 1;
+  for( ulong i=4096UL; i<sz; i+=4096UL ) data[i] ^= 1;
   data[sz-1UL] = 1;
   ulong head = read_word( 256UL );
   fd_diff_capture_account( &bank, db, key, &sparse, 0UL, 0 );
-  uchar record[4096];
+  static uchar record[72UL<<10];
   ulong len = read_word( 256UL )-head;
   FD_TEST( len>152UL && len<=sizeof(record) );
   FD_TEST( pread( fd, record, len, (off_t)(4096UL+head) )==(long)len && record[4]==FD_DIFF_PATCH );
   fd_diff_t diff;
   fd_diff_batch_t batch;
-  fd_diff_update_t runs[2];
-  FD_TEST( !fd_diff_decode( record+152, FD_LOAD( uint, record )-152UL, &diff, &batch, 1, runs, 2 ) );
+  fd_diff_update_t runs[128];
+  FD_TEST( !fd_diff_decode( record+152, FD_LOAD( uint, record )-152UL, &diff, &batch, 1, runs, 128 ) );
+  FD_TEST( batch.update_cnt==128UL );
   FD_TEST( !fd_diff_apply( &batch, prior, &sz, sizeof(prior) ) && sz==sparse.data_len && !memcmp( prior, data, sz ) );
   for( ulong i=0; i<sz; i+=128UL ) data[i] ^= 1;
   head = read_word( 256UL );
