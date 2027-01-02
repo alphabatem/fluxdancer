@@ -536,7 +536,7 @@ unprivileged_init( fd_topo_t const *      topo,
   ctx->accdb = fd_accdb_join( fd_accdb_new( _accdb, accdb_shmem, FD_ACCDB_FD_RW, 0UL, NULL, accdb_sleep, fd_topo_find_tile( topo, "accdb", 0UL ), 0 ) );
   FD_TEST( ctx->accdb );
   if( tile->execrp.diff_shadow_path[0] ) fd_accdb_set_load_wait( ctx->accdb, wait_for_load );
-  ctx->linger_ticks = accdb_sleep && fd_diff_shadow_feed() ? (long)(32000.0*fd_tempo_tick_per_ns( NULL )) : 0L;
+  ctx->linger_ticks = !ctx->tile_idx && accdb_sleep && fd_diff_shadow_feed() ? (long)(48000.0*fd_tempo_tick_per_ns( NULL )) : 0L;
   ctx->linger_until = 0L;
 
   /* First find and setup the in-link from replay to exec. */
