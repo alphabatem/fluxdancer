@@ -3306,6 +3306,7 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     }
   }
 
+  ulong need[ FD_ACCDB_CACHE_CLASS_CNT ] = {0};
   for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
     uint a = acc[ i ];
 #if FD_TMPL_USE_HANDHOLDING
@@ -3316,6 +3317,8 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
     acc[ i ] = a;
 
     ulong cls = a!=UINT_MAX ? fd_accdb_cache_class( FD_ACCDB_SIZE_DATA( accdb->acc_pool[ a ].executable_size ) ) : 0UL;
+    need[ cls ] += (ulong)(a!=UINT_MAX);
+    need[ FD_ACCDB_CACHE_CLASS_CNT-1UL ] += (ulong)!!writable[ i ];
     if( FD_LIKELY( writable[ i ] ) ) accdb->metrics->writable_accounts_acquired_per_class[ cls ]++;
     else                             accdb->metrics->accounts_acquired_per_class[ cls ]++;
   }
@@ -3325,12 +3328,6 @@ fd_accdb_acquire_inner( fd_accdb_t *          accdb,
   //   acquire_a also reserves one per account in every class for
   //   programdata; acquire_b keeps what it needs and gives back the rest.
 
-  /* Count what each class needs */
-  ulong need[ FD_ACCDB_CACHE_CLASS_CNT ] = {0};
-  for( ulong i=0UL; i<pubkeys_cnt; i++ ) {
-    if( FD_LIKELY( acc[ i ]!=UINT_MAX ) ) need[ fd_accdb_cache_class( FD_ACCDB_SIZE_DATA( accdb->acc_pool[ acc[ i ] ].executable_size ) ) ]++;
-    need[ FD_ACCDB_CACHE_CLASS_CNT-1UL ] += (ulong)!!writable[ i ];
-  }
   for( ulong c=0UL; c<FD_ACCDB_CACHE_CLASS_CNT; c++ ) need[ c ] = fd_ulong_if( res_tracked( accdb, c ), need[ c ], 0UL );
 
   /* acquire_b: settle acquire_a's reservation.  Else take it all,
